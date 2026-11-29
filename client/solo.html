@@ -143,9 +143,18 @@
             <div class="round-over-card" id="roundOverCard" style="display: none;">
                 <h2 id="roundOverTitle">ROUND WON!</h2>
                 <p id="roundOverMessage">The word was <strong>POKEMON</strong></p>
-                <div class="round-over-actions">
+                <div class="round-over-actions" id="soloRoundActions">
                     <button class="btn-primary" id="newWordBtn">Play Next Word ➔</button>
                     <button class="btn-secondary" id="restartSoloBtn">Change Category</button>
+                </div>
+                <!-- Daily Mode Completion Notice -->
+                <div class="daily-round-completed-box" id="dailyRoundCompletedBox" style="display: none;">
+                    <div class="daily-completed-badge">✅ COMPLETED FOR TODAY</div>
+                    <p style="margin: 8px 0; font-size: 13px; color: var(--text-muted);">
+                        You've completed today's Word of the Day! Next daily word unlocks at <strong>3:00 AM</strong>.
+                    </p>
+                    <div class="daily-countdown-pill" id="dailySoloCountdown">⏳ Next word in 00h 00m 00s</div>
+                    <button class="btn-primary" id="dailyReturnHomeBtn" style="margin-top: 14px; width: 100%;">🏠 Return to Arcade</button>
                 </div>
             </div>
 

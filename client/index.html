@@ -25,21 +25,9 @@
             </a>
 
             <div class="nav-actions">
-                <!-- Player Profile Pill -->
-                <button class="nav-pill player-pill" id="playerProfileBtn" title="Customize Profile & Avatar">
-                    <span class="player-avatar-badge" id="navAvatar">👾</span>
-                    <span class="player-name-badge" id="navPlayerName">Player</span>
-                    <span class="pill-edit-icon">✎</span>
-                </button>
-
                 <!-- How to Play -->
                 <button class="nav-icon-btn" id="howToPlayBtn" title="How to Play">
                     <span>📖</span>
-                </button>
-
-                <!-- Lifetime Stats -->
-                <button class="nav-icon-btn" id="statsBtn" title="View Statistics">
-                    <span>📊</span>
                 </button>
 
                 <!-- Theme Toggle -->
@@ -50,6 +38,14 @@
                 <!-- Sound FX Toggle -->
                 <button class="nav-icon-btn" id="audioToggleBtn" title="Toggle Sound FX">
                     <span id="audioIcon">🔊</span>
+                </button>
+
+                <!-- Digital Avatar & Player Profile (Top Right) -->
+                <button class="nav-profile-badge" id="playerProfileBtn" title="Player Profile & Lifetime Statistics">
+                    <div class="digital-avatar-frame">
+                        <span class="player-avatar-badge" id="navAvatar">👾</span>
+                    </div>
+                    <span class="player-name-badge" id="navPlayerName">Player</span>
                 </button>
             </div>
         </div>
@@ -124,12 +120,12 @@
             </div>
 
             <!-- 3. DAILY NOSTALGIA CHALLENGE -->
-            <div class="game-card daily-card">
-                <div class="card-tag">DAILY CHALLENGE</div>
+            <div class="game-card daily-card" id="dailyCard">
+                <div class="card-tag" id="dailyCardTag">DAILY CHALLENGE</div>
                 <div class="card-icon">📅</div>
                 <div class="card-body">
                     <h2>Daily Word of the Day</h2>
-                    <p>One secret nostalgia word every day for everyone worldwide. Can you solve today's riddle without losing lives?</p>
+                    <p id="dailyCardDesc">One secret nostalgia word every day for everyone worldwide. Resets daily at 3:00 AM.</p>
                     
                     <div class="card-meta">
                         <span id="dailyDateText">📅 Today's Word</span>
@@ -140,6 +136,15 @@
                         <button class="btn-primary" id="dailyPlayBtn">
                             🎯 Play Today's Daily
                         </button>
+                    </div>
+
+                    <!-- Daily Completed Status Banner -->
+                    <div id="dailyStatusBanner" class="daily-status-banner" style="display: none;">
+                        <span class="daily-status-icon" id="dailyStatusIcon">✅</span>
+                        <div class="daily-status-info">
+                            <strong id="dailyStatusTitle">Completed for Today</strong>
+                            <span id="dailyCountdownText">Next word at 3:00 AM (in 00h 00m)</span>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -188,15 +193,25 @@
          MODALS
     =============================================== -->
 
-    <!-- 1. Player Profile & Avatar Modal -->
+    <!-- 1. Player Profile & Lifetime Statistics Modal -->
     <div class="modal-overlay" id="profileModal" style="display: none;">
-        <div class="modal-box">
+        <div class="modal-box modal-box-large">
             <div class="modal-header">
-                <h3>Player Profile</h3>
+                <h3>🕹️ Player Profile &amp; Stats</h3>
                 <button class="modal-close-btn" data-close="profileModal">×</button>
             </div>
             <div class="modal-body">
-                <label>CHOOSE YOUR RETRO AVATAR:</label>
+                <!-- Digital Avatar Display & Name Row -->
+                <div class="profile-avatar-preview-box">
+                    <div class="big-digital-avatar" id="profileBigAvatar">👾</div>
+                    <div style="flex: 1; min-width: 0;">
+                        <label for="profileNameInput" style="margin-top: 0;">YOUR PLAYER HANDLE:</label>
+                        <input type="text" id="profileNameInput" maxlength="20" placeholder="Enter name..." style="margin-bottom: 0;">
+                    </div>
+                </div>
+
+                <!-- Avatar Selection Grid -->
+                <label>CHOOSE YOUR DIGITAL AVATAR:</label>
                 <div class="avatar-grid" id="avatarPicker">
                     <button class="avatar-option" data-avatar="👾">👾</button>
                     <button class="avatar-option" data-avatar="🕹️">🕹️</button>
@@ -212,12 +227,32 @@
                     <button class="avatar-option" data-avatar="⚡">⚡</button>
                 </div>
 
-                <label for="profileNameInput">YOUR PLAYER HANDLE:</label>
-                <input type="text" id="profileNameInput" maxlength="20" placeholder="Enter name...">
+                <!-- Lifetime Statistics Section -->
+                <div class="profile-section-divider">
+                    <span>📊 Lifetime Statistics</span>
+                </div>
+                <div class="stats-grid-modal">
+                    <div class="stat-box">
+                        <span class="stat-number" id="statsTotalGames">0</span>
+                        <span class="stat-label">GAMES PLAYED</span>
+                    </div>
+                    <div class="stat-box">
+                        <span class="stat-number" id="statsTotalWins">0</span>
+                        <span class="stat-label">VICTORIES</span>
+                    </div>
+                    <div class="stat-box">
+                        <span class="stat-number" id="statsBestStreak">0</span>
+                        <span class="stat-label">BEST STREAK</span>
+                    </div>
+                    <div class="stat-box">
+                        <span class="stat-number" id="statsWinRate">0%</span>
+                        <span class="stat-label">WIN RATE</span>
+                    </div>
+                </div>
             </div>
             <div class="modal-actions">
                 <button class="btn-secondary" data-close="profileModal">Cancel</button>
-                <button class="btn-primary" id="saveProfileBtn">Save Profile</button>
+                <button class="btn-primary" id="saveProfileBtn">💾 Save Profile</button>
             </div>
         </div>
     </div>
@@ -329,37 +364,6 @@
             </div>
             <div class="modal-actions">
                 <button class="btn-primary" data-close="howToPlayModal">Got It!</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- 5. Lifetime Stats Modal -->
-    <div class="modal-overlay" id="statsModal" style="display: none;">
-        <div class="modal-box">
-            <div class="modal-header">
-                <h3>📊 Lifetime Statistics</h3>
-                <button class="modal-close-btn" data-close="statsModal">×</button>
-            </div>
-            <div class="modal-body stats-grid-modal">
-                <div class="stat-box">
-                    <span class="stat-number" id="statsTotalGames">0</span>
-                    <span class="stat-label">GAMES PLAYED</span>
-                </div>
-                <div class="stat-box">
-                    <span class="stat-number" id="statsTotalWins">0</span>
-                    <span class="stat-label">VICTORIES</span>
-                </div>
-                <div class="stat-box">
-                    <span class="stat-number" id="statsBestStreak">0</span>
-                    <span class="stat-label">BEST STREAK</span>
-                </div>
-                <div class="stat-box">
-                    <span class="stat-number" id="statsWinRate">0%</span>
-                    <span class="stat-label">WIN RATE</span>
-                </div>
-            </div>
-            <div class="modal-actions">
-                <button class="btn-primary" data-close="statsModal">Close</button>
             </div>
         </div>
     </div>

@@ -105,6 +105,9 @@ function updateProfileUI() {
     navPlayerNameEl.textContent = playerProfile.name;
     profileNameInput.value = playerProfile.name;
 
+    const profileBigAvatar = document.getElementById("profileBigAvatar");
+    if (profileBigAvatar) profileBigAvatar.textContent = playerProfile.avatar;
+
     // Highlight selected avatar in main profile picker
     document.querySelectorAll("#avatarPicker .avatar-option").forEach(btn => {
         btn.classList.toggle("selected", btn.dataset.avatar === playerProfile.avatar);
@@ -264,7 +267,20 @@ window.addEventListener("keydown", (e) => {
 // PROFILE CUSTOMIZATION
 // ===================================================
 
+function refreshStatsDisplay() {
+    const wins = parseInt(localStorage.getItem("nostalgia_solo_wins") || "0", 10);
+    const bestStreak = parseInt(localStorage.getItem("nostalgia_solo_best_streak") || "0", 10);
+    const totalGames = wins + parseInt(localStorage.getItem("nostalgia_solo_losses") || "0", 10);
+    const winRate = totalGames > 0 ? Math.round((wins / totalGames) * 100) : 0;
+
+    if (statsTotalGames) statsTotalGames.textContent = totalGames;
+    if (statsTotalWins) statsTotalWins.textContent = wins;
+    if (statsBestStreak) statsBestStreak.textContent = bestStreak;
+    if (statsWinRate) statsWinRate.textContent = `${winRate}%`;
+}
+
 playerProfileBtn.addEventListener("click", () => {
+    refreshStatsDisplay();
     openModal(profileModal);
     profileNameInput.focus();
 });
@@ -362,24 +378,98 @@ joinCodeInput.addEventListener("keydown", (e) => {
     }
 });
 
-// How to Play & Stats Modals
+// How to Play Modal
 howToPlayBtn.addEventListener("click", () => {
     openModal(howToPlayModal);
 });
 
-statsBtn.addEventListener("click", () => {
-    const wins = parseInt(localStorage.getItem("nostalgia_solo_wins") || "0", 10);
-    const bestStreak = parseInt(localStorage.getItem("nostalgia_solo_best_streak") || "0", 10);
-    const totalGames = wins + parseInt(localStorage.getItem("nostalgia_solo_losses") || "0", 10);
-    const winRate = totalGames > 0 ? Math.round((wins / totalGames) * 100) : 0;
+if (statsBtn) {
+    statsBtn.addEventListener("click", () => {
+        refreshStatsDisplay();
+        openModal(profileModal);
+    });
+}
 
-    statsTotalGames.textContent = totalGames;
-    statsTotalWins.textContent = wins;
-    statsBestStreak.textContent = bestStreak;
-    statsWinRate.textContent = `${winRate}%`;
+// ===================================================
+// DAILY WORD OF THE DAY (3:00 AM RESET & COMPLETED WATCHER)
+// ===================================================
+const dailyCardTag = document.getElementById("dailyCardTag");
+const dailyStatusBanner = document.getElementById("dailyStatusBanner");
+const dailyStatusIcon = document.getElementById("dailyStatusIcon");
+const dailyStatusTitle = document.getElementById("dailyStatusTitle");
+const dailyCountdownText = document.getElementById("dailyCountdownText");
 
-    openModal(statsModal);
-});
+function formatRemainingTime(ms) {
+    if (ms <= 0) return "00h 00m 00s";
+    const totalSec = Math.floor(ms / 1000);
+    const hours = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    return `${String(hours).padStart(2, "0")}h ${String(mins).padStart(2, "0")}m ${String(secs).padStart(2, "0")}s`;
+}
+
+function updateDailyChallengeUI() {
+    if (!window.NostalgiaWords) return;
+    const cycleInfo = window.NostalgiaWords.getDailyCycleInfo();
+    const daily = window.NostalgiaWords.getDailyWord();
+
+    if (dailyDateText) dailyDateText.textContent = `📅 ${cycleInfo.formattedDate}`;
+    if (dailyCategoryText) dailyCategoryText.textContent = daily.categoryName;
+
+    // Check completion for current cycle
+    const completionKey = `nostalgia_daily_record_${cycleInfo.cycleDateKey}`;
+    const rawRecord = localStorage.getItem(completionKey);
+    const remainingMs = cycleInfo.nextResetTime - Date.now();
+
+    if (rawRecord) {
+        let record = null;
+        try { record = JSON.parse(rawRecord); } catch (e) {}
+
+        // Lock button until 3:00 AM
+        if (dailyPlayBtn) {
+            dailyPlayBtn.disabled = true;
+            dailyPlayBtn.classList.add("btn-disabled-daily");
+            dailyPlayBtn.textContent = record && record.won ? "✅ Completed (Solved!)" : "✅ Completed (Revealed)";
+        }
+
+        if (dailyCardTag) {
+            dailyCardTag.textContent = "COMPLETED ✅";
+            dailyCardTag.classList.add("tag-completed");
+        }
+
+        if (dailyStatusBanner) {
+            dailyStatusBanner.style.display = "flex";
+            if (dailyStatusIcon) dailyStatusIcon.textContent = record && record.won ? "🏆" : "📜";
+            if (dailyStatusTitle) {
+                dailyStatusTitle.textContent = record && record.won
+                    ? `Solved: ${record.word}!`
+                    : `Revealed: ${record ? record.word : "Word"}`;
+            }
+            if (dailyCountdownText) {
+                dailyCountdownText.textContent = `Next word at 3:00 AM (in ${formatRemainingTime(remainingMs)})`;
+            }
+        }
+    } else {
+        // Active and ready to play
+        if (dailyPlayBtn) {
+            dailyPlayBtn.disabled = false;
+            dailyPlayBtn.classList.remove("btn-disabled-daily");
+            dailyPlayBtn.textContent = "🎯 Play Today's Daily";
+        }
+
+        if (dailyCardTag) {
+            dailyCardTag.textContent = "DAILY CHALLENGE";
+            dailyCardTag.classList.remove("tag-completed");
+        }
+
+        if (dailyStatusBanner) {
+            dailyStatusBanner.style.display = "none";
+        }
+    }
+}
+
+updateDailyChallengeUI();
+setInterval(updateDailyChallengeUI, 1000);
 
 // ===================================================
 // GOOGLE SIGN-IN + EMAIL LOGIN

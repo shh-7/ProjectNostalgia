@@ -1,4 +1,5 @@
-// Curated Nostalgia & Classic Categories with Hints for Project Nostalgia
+﻿// Curated Nostalgia & Classic Categories with Hints for Project Nostalgia
+// Unified dictionary for Client & Offline / P2P WebRTC play
 
 const WORD_BANK = {
     nostalgia: {
@@ -25,7 +26,14 @@ const WORD_BANK = {
             { word: "VIEW MASTER", hint: "Stereoscopic 3D toy using reels with circular slides" },
             { word: "FUTURAMA", hint: "Animated sci-fi comedy about a 1999 pizza delivery boy" },
             { word: "LAVA LAMP", hint: "Groovy hypnotic liquid lamp popular in bedrooms" },
-            { word: "POLLY POCKET", hint: "Microscopic doll that lived inside a compact case" }
+            { word: "POLLY POCKET", hint: "Microscopic doll that lived inside a compact case" },
+            { word: "SLAP BRACELET", hint: "Spring-loaded metal band that snapped around your wrist" },
+            { word: "FURBY", hint: "Electronic robotic pet owl that spoke Furbish in 1998" },
+            { word: "SPACE JAM", hint: "1996 movie where Michael Jordan teamed up with the Looney Tunes" },
+            { word: "BOP IT", hint: "Handheld audio game: 'Bop it! Twist it! Pull it!'" },
+            { word: "NEOPETS", hint: "Virtual pet website where you fed Jubjubs and explored Neopia" },
+            { word: "HOT WHEELS", hint: "Die-cast toy cars racing down bright orange plastic tracks" },
+            { word: "BEANIE BABIES", hint: "Pellet-filled plush toys with heart tags collected for retirement" }
         ]
     },
     videogames: {
@@ -50,7 +58,12 @@ const WORD_BANK = {
             { word: "SPYRO", hint: "Purple dragon gliding through worlds to rescue elders" },
             { word: "DUCK HUNT", hint: "NES light gun shooter with a laughing hunting dog" },
             { word: "GOLDENEYE", hint: "Legendary N64 4-player splitscreen Bond multiplayer" },
-            { word: "HALF LIFE", hint: "Gordon Freeman with a crowbar in Black Mesa research" }
+            { word: "HALF LIFE", hint: "Gordon Freeman with a crowbar in Black Mesa research" },
+            { word: "MINESWEEPER", hint: "Classic Windows logic puzzle where one wrong click triggered an explosion" },
+            { word: "OREGON TRAIL", hint: "Classroom computer game where your party constantly died of dysentery" },
+            { word: "DIABLO", hint: "Blizzard's dark dungeon-crawling action RPG beneath Tristram cathedral" },
+            { word: "TONY HAWK", hint: "Pro Skater game with an unforgettable punk rock soundtrack" },
+            { word: "STARCRAFT", hint: "Epic RTS galactic war between Terran, Zerg, and Protoss" }
         ]
     },
     cartoons: {
@@ -72,7 +85,10 @@ const WORD_BANK = {
             { word: "DUCK TALES", hint: "Scrooge McDuck swimming in a vault of gold coins" },
             { word: "RUGRATS", hint: "Tommy Pickles and toddler squad on imaginary adventures" },
             { word: "FLINTSTONES", hint: "Modern Stone Age family in the town of Bedrock" },
-            { word: "LOONEY TUNES", hint: "'What's up, doc?' featuring Bugs Bunny and Daffy Duck" }
+            { word: "LOONEY TUNES", hint: "'What's up, doc?' featuring Bugs Bunny and Daffy Duck" },
+            { word: "ANIMANIACS", hint: "Yakko, Wakko, and Dot escaping the Warner Bros. water tower" },
+            { word: "POKEMON INDIGO", hint: "Ash Ketchum starting his journey from Pallet Town with Pikachu" },
+            { word: "GARFIELD", hint: "Lazy orange tabby who hates Mondays and devours lasagna" }
         ]
     },
     tech: {
@@ -93,7 +109,11 @@ const WORD_BANK = {
             { word: "PIXEL ART", hint: "Hand-placed digital squares creating beautiful retro art" },
             { word: "MOTHERBOARD", hint: "Main printed circuit board connecting all internal hardware" },
             { word: "PROGRAMMING", hint: "The craft of turning logic into executable software" },
-            { word: "MAINFRAME", hint: "Room-sized computing powerhouse from early digital days" }
+            { word: "MAINFRAME", hint: "Room-sized computing powerhouse from early digital days" },
+            { word: "NAPSTER", hint: "Peer-to-peer MP3 file sharing network created by Shawn Fanning" },
+            { word: "NETSCAPE", hint: "Pioneering web browser with the ship's steering wheel logo" },
+            { word: "MYSPACE", hint: "Social network where Tom was your first friend and you coded HTML themes" },
+            { word: "MSN MESSENGER", hint: "Instant messaging client famous for nudges and screen winks" }
         ]
     },
     animals: {
@@ -125,7 +145,11 @@ const WORD_BANK = {
             { word: "FRUIT ROLL UP", hint: "Stretchy sheet of fruit candy that left temporary tongue tattoos" },
             { word: "PUSH POP", hint: "Cylindrical candy you pushed up from the bottom with your finger" },
             { word: "WONDER BALL", hint: "Chocolate sphere hiding candy characters and stickers inside" },
-            { word: "PIXY STIX", hint: "Paper straw filled with sweet and tart sugar candy powder" }
+            { word: "PIXY STIX", hint: "Paper straw filled with sweet and tart sugar candy powder" },
+            { word: "LUNCHABLES", hint: "DIY cracker, cheese, and ham lunch kits with a fun mini treat" },
+            { word: "KOOL AID", hint: "Powdered drink mix whose giant pitcher mascot crashed through walls" },
+            { word: "FRUIT GUSHER", hint: "Hexagonal gummy fruit snack filled with sweet liquid syrup" },
+            { word: "BABY BOTTLE POP", hint: "Candy bottle top dipped into sweet powder: 'Dip it, lick it, shake it!'" }
         ]
     }
 };
@@ -157,7 +181,6 @@ function getRandomWord(categoryKey = "random") {
     };
 }
 
-// Compute starting clues (number of letters initially revealed based on difficulty)
 function getStartingClues(word, difficulty = "normal") {
     const lettersOnly = word.replace(/[^A-Z]/g, "");
     let count = 0;
@@ -167,7 +190,6 @@ function getStartingClues(word, difficulty = "normal") {
     } else if (difficulty === "normal") {
         count = lettersOnly.length > 9 ? 2 : lettersOnly.length > 5 ? 1 : 0;
     } else {
-        // hard: 0 clues
         count = 0;
     }
 
@@ -182,12 +204,59 @@ function getStartingClues(word, difficulty = "normal") {
     return revealedLetters;
 }
 
-// Daily Word Generator: Deterministic based on today's calendar date
-function getDailyWord() {
-    const today = new Date();
-    const dateSeed = today.getFullYear() * 10000 + (today.getMonth() + 1) * 100 + today.getDate();
+// Mulberry32 deterministic 32-bit PRNG
+function mulberry32(seed) {
+    return function() {
+        seed |= 0;
+        seed = seed + 0x6D2B79F5 | 0;
+        let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+        t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+        return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+}
 
-    // Collect all items into flat array
+// Master Epoch: 2026-01-01 03:00:00 (Base anchor)
+const DAILY_ANCHOR_TIMESTAMP = new Date(2026, 0, 1).getTime();
+
+// Calculate the current 3:00 AM cycle info
+function getDailyCycleInfo(customDate) {
+    const now = customDate ? new Date(customDate) : new Date();
+    // Shift backwards 3 hours so that times between 03:00 AM today and 02:59:59 AM tomorrow fall into today's cycle
+    const shifted = new Date(now.getTime() - 3 * 3600 * 1000);
+    const cycleDateKey = `${shifted.getFullYear()}-${String(shifted.getMonth() + 1).padStart(2, "0")}-${String(shifted.getDate()).padStart(2, "0")}`;
+
+    const shiftedMidnight = new Date(shifted.getFullYear(), shifted.getMonth(), shifted.getDate()).getTime();
+    const dayIndex = Math.max(0, Math.floor((shiftedMidnight - DAILY_ANCHOR_TIMESTAMP) / 86400000));
+
+    // Next reset time is the upcoming 3:00 AM
+    const nextReset = new Date(now);
+    if (now.getHours() >= 3) {
+        nextReset.setDate(nextReset.getDate() + 1);
+    }
+    nextReset.setHours(3, 0, 0, 0);
+
+    const remainingMs = Math.max(0, nextReset.getTime() - now.getTime());
+    const totalSec = Math.floor(remainingMs / 1000);
+    const hours = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    const formattedCountdown = `${String(hours).padStart(2, "0")}h ${String(mins).padStart(2, "0")}m ${String(secs).padStart(2, "0")}s`;
+
+    return {
+        cycleDateKey,
+        dayIndex,
+        nextResetTime: nextReset.getTime(),
+        remainingMs,
+        formattedCountdown,
+        formattedDate: shifted.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
+    };
+}
+
+// Dynamically allocated, non-repeating daily word generator
+function getDailyWord(customDate) {
+    const cycleInfo = getDailyCycleInfo(customDate);
+
+    // Build flat array of all word items
     const allItems = [];
     Object.keys(WORD_BANK).forEach(cat => {
         WORD_BANK[cat].items.forEach(item => {
@@ -199,15 +268,33 @@ function getDailyWord() {
         });
     });
 
-    const index = Math.abs(dateSeed) % allItems.length;
-    const item = allItems[index];
+    const totalWords = allItems.length;
+    // Permutation cycle index (ensures zero repeats across the entire pool of words)
+    const cycleNumber = Math.floor(cycleInfo.dayIndex / totalWords);
+    const dayInCycle = cycleInfo.dayIndex % totalWords;
+
+    // Deterministic shuffle for this cycle
+    const rng = mulberry32(739191 + cycleNumber * 104729);
+    const permuted = Array.from({ length: totalWords }, (_, i) => i);
+    for (let i = totalWords - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        const temp = permuted[i];
+        permuted[i] = permuted[j];
+        permuted[j] = temp;
+    }
+
+    const chosenIndex = permuted[dayInCycle];
+    const item = allItems[chosenIndex];
 
     return {
         word: item.word.toUpperCase(),
         hint: item.hint,
         categoryKey: item.categoryKey,
         categoryName: item.categoryName,
-        dateString: today.toISOString().split("T")[0]
+        dateString: cycleInfo.cycleDateKey,
+        formattedDate: cycleInfo.formattedDate,
+        dayNumber: cycleInfo.dayIndex + 1,
+        nextResetTime: cycleInfo.nextResetTime
     };
 }
 
@@ -216,5 +303,7 @@ module.exports = {
     getCategories,
     getRandomWord,
     getStartingClues,
+    getDailyCycleInfo,
     getDailyWord
 };
+

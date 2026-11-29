@@ -41,11 +41,17 @@ const hintText = document.getElementById("hintText");
 const roundOverCard = document.getElementById("roundOverCard");
 const roundOverTitle = document.getElementById("roundOverTitle");
 const roundOverMessage = document.getElementById("roundOverMessage");
+const soloRoundActions = document.getElementById("soloRoundActions");
+const dailyRoundCompletedBox = document.getElementById("dailyRoundCompletedBox");
+const dailySoloCountdown = document.getElementById("dailySoloCountdown");
+const dailyReturnHomeBtn = document.getElementById("dailyReturnHomeBtn");
 const newWordBtn = document.getElementById("newWordBtn");
 const restartSoloBtn = document.getElementById("restartSoloBtn");
 const leaveSoloBtn = document.getElementById("leaveSoloBtn");
 const audioToggleBtn = document.getElementById("audioToggleBtn");
 const themeToggleBtn = document.getElementById("themeToggleBtn");
+
+let dailyTimerInterval = null;
 
 // Theme & Audio
 function applyTheme(theme) {
@@ -80,6 +86,13 @@ leaveSoloBtn.addEventListener("click", () => {
     if (window.soundFX) window.soundFX.playClick();
     window.location.href = "index.html";
 });
+
+if (dailyReturnHomeBtn) {
+    dailyReturnHomeBtn.addEventListener("click", () => {
+        if (window.soundFX) window.soundFX.playClick();
+        window.location.href = "index.html";
+    });
+}
 
 // Stats Management
 function getStreak() {
@@ -126,6 +139,11 @@ hintToggleBtn.addEventListener("click", () => {
 
 // Start Game Round
 function startSoloRound() {
+    if (dailyTimerInterval) {
+        clearInterval(dailyTimerInterval);
+        dailyTimerInterval = null;
+    }
+
     const diff = difficultySelect.value;
     if (diff === "easy") maxLives = 7;
     else if (diff === "hard") maxLives = 5;
@@ -142,6 +160,32 @@ function startSoloRound() {
         currentWord = daily.word;
         currentHint = daily.hint;
         selectedCatName = daily.categoryName;
+
+        // Check if daily challenge has already been completed today (before 3:00 AM reset)
+        const cycleInfo = wordsEngine.getDailyCycleInfo();
+        const recordKey = `nostalgia_daily_record_${cycleInfo.cycleDateKey}`;
+        const existingRecordRaw = localStorage.getItem(recordKey);
+
+        if (existingRecordRaw) {
+            let existingRecord = null;
+            try {
+                existingRecord = JSON.parse(existingRecordRaw);
+            } catch (e) {}
+
+            isGameOver = true;
+            wrongGuesses = (existingRecord && existingRecord.won) ? 0 : maxLives;
+            maskedWord = currentWord.split("");
+            hintText.textContent = currentHint;
+            hintText.style.display = "block";
+            hintToggleBtn.textContent = "💡 Nostalgia Clue";
+
+            turnText.textContent = existingRecord && existingRecord.won ? "🎉 TODAY'S CHALLENGE COMPLETED!" : "💀 CHALLENGE ENDED FOR TODAY";
+            gameMessage.textContent = `Theme: ${selectedCatName} • Unlocks next word at 3:00 AM`;
+
+            renderUI();
+            showDailyCompletedRoundOver(existingRecord ? existingRecord.won : false, cycleInfo);
+            return;
+        }
     } else {
         soloModeTitle.textContent = "SOLO PRACTICE";
         categoryKey = soloCategorySelect.value;
@@ -169,10 +213,41 @@ function startSoloRound() {
     isGameOver = false;
 
     roundOverCard.style.display = "none";
+    if (soloRoundActions) soloRoundActions.style.display = "flex";
+    if (dailyRoundCompletedBox) dailyRoundCompletedBox.style.display = "none";
+
     turnText.textContent = "🎯 GUESS A LETTER TO SAVE THE HANGMAN!";
     gameMessage.textContent = `Theme: ${selectedCatName}`;
 
     renderUI();
+}
+
+function showDailyCompletedRoundOver(won, cycleInfo) {
+    if (soloRoundActions) soloRoundActions.style.display = "none";
+    if (dailyRoundCompletedBox) dailyRoundCompletedBox.style.display = "block";
+
+    if (won) {
+        roundOverTitle.textContent = "🎉 WORD REVEALED!";
+        roundOverTitle.style.color = "#2e7d32";
+        roundOverMessage.innerHTML = `Congratulations! You solved today's word: <strong>${currentWord}</strong>`;
+    } else {
+        roundOverTitle.textContent = "💀 CHALLENGE COMPLETE";
+        roundOverTitle.style.color = "#c62828";
+        roundOverMessage.innerHTML = `You ran out of lives! Today's word was: <strong>${currentWord}</strong>`;
+    }
+
+    roundOverCard.style.display = "block";
+
+    function updateCountdown() {
+        const info = wordsEngine.getDailyCycleInfo();
+        if (dailySoloCountdown) {
+            dailySoloCountdown.textContent = `⏳ Next word in ${info.formattedCountdown}`;
+        }
+    }
+
+    updateCountdown();
+    if (dailyTimerInterval) clearInterval(dailyTimerInterval);
+    dailyTimerInterval = setInterval(updateCountdown, 1000);
 }
 
 // Render UI Elements
@@ -274,10 +349,20 @@ function handleGuess(letter) {
             if (window.soundFX) window.soundFX.playWin();
             if (window.fireConfetti) window.fireConfetti(90);
 
-            roundOverTitle.textContent = "🎉 VICTORY!";
-            roundOverTitle.style.color = "#2e7d32";
-            roundOverMessage.innerHTML = `Word guessed correctly: <strong>${currentWord}</strong>!<br>Current streak: <strong>${getStreak()}</strong> 🔥`;
-            roundOverCard.style.display = "block";
+            if (isDailyMode) {
+                const cycleInfo = wordsEngine.getDailyCycleInfo();
+                localStorage.setItem(`nostalgia_daily_record_${cycleInfo.cycleDateKey}`, JSON.stringify({
+                    won: true,
+                    word: currentWord,
+                    timestamp: Date.now()
+                }));
+                showDailyCompletedRoundOver(true, cycleInfo);
+            } else {
+                roundOverTitle.textContent = "🎉 VICTORY!";
+                roundOverTitle.style.color = "#2e7d32";
+                roundOverMessage.innerHTML = `Word guessed correctly: <strong>${currentWord}</strong>!<br>Current streak: <strong>${getStreak()}</strong> 🔥`;
+                roundOverCard.style.display = "block";
+            }
         } else {
             if (window.soundFX) window.soundFX.playCorrect();
             gameMessage.textContent = `✅ Great guess! '${char}' is in the word.`;
@@ -297,10 +382,20 @@ function handleGuess(letter) {
 
             maskedWord = currentWord.split("");
 
-            roundOverTitle.textContent = "💀 GAME OVER!";
-            roundOverTitle.style.color = "#c62828";
-            roundOverMessage.innerHTML = `Ran out of lives! The word was: <strong>${currentWord}</strong>`;
-            roundOverCard.style.display = "block";
+            if (isDailyMode) {
+                const cycleInfo = wordsEngine.getDailyCycleInfo();
+                localStorage.setItem(`nostalgia_daily_record_${cycleInfo.cycleDateKey}`, JSON.stringify({
+                    won: false,
+                    word: currentWord,
+                    timestamp: Date.now()
+                }));
+                showDailyCompletedRoundOver(false, cycleInfo);
+            } else {
+                roundOverTitle.textContent = "💀 GAME OVER!";
+                roundOverTitle.style.color = "#c62828";
+                roundOverMessage.innerHTML = `Ran out of lives! The word was: <strong>${currentWord}</strong>`;
+                roundOverCard.style.display = "block";
+            }
         } else {
             if (window.soundFX) window.soundFX.playWrong();
             gameMessage.textContent = `❌ '${char}' is not in the word! (${maxLives - wrongGuesses} lives left)`;
