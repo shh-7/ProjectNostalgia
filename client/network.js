@@ -35,54 +35,66 @@ class NetworkAdapter {
     }
 
     init() {
+        // If hosted on GitHub Pages or static domains, or if io is not loaded or fails, use WebRTC
         const isStaticHost = window.location.hostname.includes("github.io") ||
                              window.location.protocol === "file:" ||
-                             window.location.hostname.includes("pages.dev");
+                             window.location.hostname.includes("pages.dev") ||
+                             window.location.hostname.includes("projectnostalgia.com");
 
         if (isStaticHost || typeof io === "undefined") {
             this.mode = "webrtc";
-            console.log("[Network] GitHub Pages / Static hosting detected. Operating in WebRTC Serverless P2P mode.");
-        } else {
-            try {
-                this.socket = io({
-                    reconnectionAttempts: 2,
-                    timeout: 2000
-                });
+            console.log("[Network] Static hosting detected. Operating in WebRTC Serverless P2P mode.");
+            return;
+        }
 
-                this.socket.on("connect", () => {
-                    this.mode = "socket";
-                    console.log("[Network] Connected to Node Socket.IO backend:", this.socket.id);
-                });
+        try {
+            this.socket = io({
+                reconnectionAttempts: 1,
+                timeout: 1200
+            });
 
-                this.socket.on("connect_error", () => {
-                    if (this.mode === "detecting") {
-                        console.warn("[Network] Socket.IO connection unavailable. Switching to WebRTC P2P mode.");
-                        this.mode = "webrtc";
-                    }
-                });
+            this.socket.on("connect", () => {
+                this.mode = "socket";
+                console.log("[Network] Connected to Node Socket.IO backend:", this.socket.id);
+            });
 
-                const socketEvents = [
-                    "roomCreated", "roomJoined", "roomUpdated", "gameStarted",
-                    "guessResult", "turnNotice", "playerJoinedAnnouncement",
-                    "playerLeftAnnouncement", "reactionReceived", "chatMessage",
-                    "joinError", "roomError"
-                ];
+            this.socket.on("connect_error", () => {
+                if (this.mode === "detecting") {
+                    console.warn("[Network] Socket.IO connection unavailable. Switching to WebRTC P2P mode.");
+                    this.mode = "webrtc";
+                }
+            });
 
-                socketEvents.forEach(evt => {
-                    this.socket.on(evt, (data) => this.emitEvent(evt, data));
-                });
+            const socketEvents = [
+                "roomCreated", "roomJoined", "roomUpdated", "gameStarted",
+                "guessResult", "turnNotice", "playerJoinedAnnouncement",
+                "playerLeftAnnouncement", "reactionReceived", "chatMessage",
+                "joinError", "roomError"
+            ];
 
-            } catch (e) {
-                this.mode = "webrtc";
-            }
+            socketEvents.forEach(evt => {
+                this.socket.on(evt, (data) => this.emitEvent(evt, data));
+            });
+
+        } catch (e) {
+            this.mode = "webrtc";
         }
     }
 
     emit(event, payload) {
         if (this.mode === "socket" && this.socket && this.socket.connected) {
             this.socket.emit(event, payload);
-        } else {
+        } else if (this.mode === "webrtc") {
             this.handleWebRTCAction(event, payload);
+        } else {
+            // Still detecting Socket.IO: wait briefly or fallback immediately
+            if (this.socket && this.socket.connected) {
+                this.mode = "socket";
+                this.socket.emit(event, payload);
+            } else {
+                this.mode = "webrtc";
+                this.handleWebRTCAction(event, payload);
+            }
         }
     }
 
@@ -155,7 +167,15 @@ class NetworkAdapter {
                 port: 443,
                 path: "/",
                 secure: true,
-                debug: 1
+                debug: 1,
+                config: {
+                    iceServers: [
+                        { urls: "stun:stun.l.google.com:19302" },
+                        { urls: "stun:stun1.l.google.com:19302" },
+                        { urls: "stun:stun2.l.google.com:19302" },
+                        { urls: "stun:global.stun.twilio.com:3478" }
+                    ]
+                }
             });
 
             this.peer.on("open", (id) => {
@@ -312,7 +332,15 @@ class NetworkAdapter {
                 port: 443,
                 path: "/",
                 secure: true,
-                debug: 1
+                debug: 1,
+                config: {
+                    iceServers: [
+                        { urls: "stun:stun.l.google.com:19302" },
+                        { urls: "stun:stun1.l.google.com:19302" },
+                        { urls: "stun:stun2.l.google.com:19302" },
+                        { urls: "stun:global.stun.twilio.com:3478" }
+                    ]
+                }
             });
 
             let retryCount = 0;

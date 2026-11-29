@@ -405,7 +405,7 @@ if (isHostParam) {
             mode: hostSettings.mode || "standard",
             password: hostSettings.password || ""
         });
-    }, 150);
+    }, 500);
 } else {
     lobbyStatusEl.textContent = "Connecting to room...";
     setTimeout(() => {
@@ -415,7 +415,7 @@ if (isHostParam) {
             avatar: playerAvatar,
             password: urlPwd
         });
-    }, 150);
+    }, 500);
 }
 
 net.on("roomCreated", (data) => {
@@ -518,7 +518,11 @@ function renderRoom(state) {
         renderGame(state, me);
     }
 
-    renderChat(state.chatMessages || []);
+    // Update player count pill in header
+    const playerCountEl = document.getElementById("headerPlayerCount");
+    if (playerCountEl && state.players) {
+        playerCountEl.textContent = `\u{1F465} ${state.players.length}/2`;
+    }
 }
 
 // 1. Render Lobby Screen
@@ -587,6 +591,12 @@ function renderLobby(state, isHost) {
             startGameBtn.textContent = "WAITING FOR PLAYERS...";
         }
     }
+
+    // Host-only controls: Show QR and WhatsApp share only for host
+    const showQRBtn = document.getElementById("showQRModalBtn");
+    const shareWABtn = document.getElementById("shareQRBtn");
+    if (showQRBtn) showQRBtn.style.display = isHost ? "inline-flex" : "none";
+    if (shareWABtn) shareWABtn.style.display = isHost ? "inline-flex" : "none";
 }
 
 // Settings changes (Host only)

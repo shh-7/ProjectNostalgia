@@ -25,6 +25,7 @@
             <div class="room-pill">
                 <span class="room-pill-label">ROOM:</span>
                 <span class="room-pill-code" id="headerRoomCode">-----</span>
+                <span class="player-count-pill" id="headerPlayerCount" title="Players in room">👥 1/2</span>
             </div>
             <div class="top-nav-actions">
                 <button class="audio-btn" id="themeToggleBtn" title="Toggle Theme">🌓</button>
@@ -205,19 +206,19 @@
                 </div>
             </div>
 
-            <!-- IN-GAME CHAT & SYSTEM LOG -->
-            <div class="chat-section">
-                <div class="chat-header">
-                    <span>💬 MATCH CHAT & LOG</span>
-                </div>
-                <div class="chat-messages" id="chatMessages"></div>
-                <div class="chat-input-row">
-                    <input type="text" id="chatInput" placeholder="Send a message or reaction..." maxlength="100" autocomplete="off">
-                    <button id="sendChatBtn" class="btn-chat">Send</button>
-                </div>
-            </div>
-
         </section>
+
+        <!-- ROOM CHAT (always visible during lobby & game) -->
+        <div class="chat-section" id="roomChatSection">
+            <div class="chat-header">
+                <span>💬 ROOM CHAT</span>
+            </div>
+            <div class="chat-messages" id="chatMessages"></div>
+            <div class="chat-input-row">
+                <input type="text" id="chatInput" placeholder="Chat with your opponent..." maxlength="100" autocomplete="off">
+                <button id="sendChatBtn" class="btn-chat">Send</button>
+            </div>
+        </div>
 
         <!-- FLOATING REACTIONS BAR -->
         <div class="reactions-bar">
