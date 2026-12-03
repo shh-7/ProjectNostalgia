@@ -196,12 +196,15 @@ window.addEventListener("DOMContentLoaded", () => {
         setTimeout(openWelcomeModal, 600);
     }
 
-    // URL Auto-Join (e.g. ?code=XYZ)
+    // URL Invite Link (e.g. ?code=XYZ) -> Show Join Room Gate (with Join button)
     const urlParams = new URLSearchParams(window.location.search);
     const joinCode = urlParams.get("join") || urlParams.get("code");
+    const joinPwd = urlParams.get("pwd") || "";
     if (joinCode) {
         const clean = joinCode.toUpperCase().replace(/[^A-Z0-9]/g, "");
-        if (clean) window.location.href = `room.html?code=${clean}`;
+        if (clean) {
+            window.location.href = `room.html?code=${clean}${joinPwd ? "&pwd=" + encodeURIComponent(joinPwd) : ""}`;
+        }
     }
 });
 
@@ -366,7 +369,7 @@ confirmJoinRoomBtn.addEventListener("click", () => {
     const pwd = pwdEl ? pwdEl.value.trim() : "";
     if (code.length >= 4) {
         if (window.soundFX) window.soundFX.playClick();
-        window.location.href = `room.html?code=${code}${pwd ? "&pwd=" + encodeURIComponent(pwd) : ""}`;
+        window.location.href = `room.html?code=${code}${pwd ? "&pwd=" + encodeURIComponent(pwd) : ""}&autojoin=1`;
     } else {
         alert("Please enter a valid 5-character room code.");
     }

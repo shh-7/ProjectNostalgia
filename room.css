@@ -1765,3 +1765,158 @@ body.theme-midnight .inactivity-warning {
     margin-top: 6px;
     box-shadow: 1.5px 1.5px 0 var(--shadow-color);
 }
+
+/* PRE-JOIN ROOM GATE & GUEST SUMMARY */
+.join-gate-card {
+    background: var(--surface-color);
+    border: var(--border-width) solid var(--border-color);
+    border-radius: 14px;
+    padding: 24px 22px;
+    box-shadow: var(--card-shadow);
+    max-width: 520px;
+    margin: 0 auto 20px;
+    text-align: left;
+}
+
+.join-gate-code-banner {
+    text-align: center;
+    padding-bottom: 16px;
+    margin-bottom: 18px;
+    border-bottom: 1.5px dashed var(--border-color);
+}
+
+.join-gate-code-banner .code-display {
+    margin: 6px 0 0;
+}
+
+.join-gate-profile label {
+    display: block;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 1.5px;
+    color: var(--text-muted);
+    margin: 12px 0 6px;
+}
+
+.join-gate-input {
+    width: 100%;
+    padding: 10px 14px;
+    font-size: 15px;
+    font-weight: 700;
+    border: var(--border-width) solid var(--border-color);
+    border-radius: 8px;
+    background: var(--surface-secondary);
+    color: var(--text-primary);
+    outline: none;
+}
+
+.join-avatar-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+
+.join-avatar-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    border: 2px solid var(--border-color);
+    background: var(--surface-secondary);
+    font-size: 20px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 0.12s ease, background 0.12s ease;
+}
+
+.join-avatar-btn:hover {
+    transform: translateY(-2px);
+}
+
+.join-avatar-btn.selected {
+    background: var(--accent-highlight);
+    border-color: var(--text-primary);
+    transform: scale(1.08);
+    box-shadow: 2px 2px 0 var(--shadow-color);
+}
+
+.join-gate-status {
+    margin: 16px 0;
+    padding: 10px 14px;
+    border-radius: 8px;
+    border: 1.5px solid var(--border-color);
+    background: var(--surface-secondary);
+    font-size: 13px;
+    font-weight: 700;
+    text-align: center;
+    color: var(--text-primary);
+}
+
+.join-gate-status.status-error {
+    background: rgba(229, 62, 62, 0.12);
+    border-color: #e53e3e;
+    color: #c53030;
+}
+
+body.theme-midnight .join-gate-status.status-error {
+    color: #fc8181;
+}
+
+.join-gate-status.status-connecting {
+    border-color: var(--accent-highlight);
+}
+
+.join-gate-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.guest-settings-summary {
+    background: var(--surface-color);
+    border: 1.5px dashed var(--border-color);
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin-bottom: 20px;
+    box-shadow: var(--card-shadow);
+}
+
+.guest-summary-title {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 1.5px;
+    color: var(--text-muted);
+    margin-bottom: 10px;
+}
+
+.guest-summary-pills {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.guest-rule-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--surface-secondary);
+    border: 1.5px solid var(--border-color);
+    border-radius: 20px;
+    padding: 5px 12px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.guest-waiting-banner {
+    background: var(--surface-color);
+    border: var(--border-width) solid var(--border-color);
+    border-radius: 10px;
+    padding: 15px 18px;
+    font-size: 14px;
+    font-weight: 800;
+    box-shadow: var(--card-shadow);
+    margin-bottom: 16px;
+}

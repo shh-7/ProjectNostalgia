@@ -34,9 +34,70 @@
         </div>
 
         <!-- ==============================================
+             0. PRE-JOIN ROOM GATE (Shown before entering room)
+        =============================================== -->
+        <section class="view-panel" id="joinGateView" style="display: none;">
+            <header class="lobby-header">
+                <p>PROJECT NOSTALGIA MULTIPLAYER</p>
+                <h1>JOIN GAME ROOM</h1>
+            </header>
+
+            <div class="join-gate-card">
+                <div class="join-gate-code-banner">
+                    <span class="card-caption">YOU ARE INVITED TO ROOM</span>
+                    <div class="code-display" id="joinGateCodeBadge">-----</div>
+                </div>
+
+                <div class="join-gate-profile">
+                    <label for="joinGateNameInput">YOUR PLAYER NAME:</label>
+                    <input type="text" id="joinGateNameInput" class="join-gate-input" maxlength="20" placeholder="Enter your name..." autocomplete="off">
+
+                    <label>PICK YOUR AVATAR:</label>
+                    <div class="join-avatar-strip" id="joinGateAvatarPicker">
+                        <button type="button" class="join-avatar-btn" data-avatar="👾">👾</button>
+                        <button type="button" class="join-avatar-btn" data-avatar="🎮">🎮</button>
+                        <button type="button" class="join-avatar-btn" data-avatar="🕹️">🕹️</button>
+                        <button type="button" class="join-avatar-btn" data-avatar="🐱">🐱</button>
+                        <button type="button" class="join-avatar-btn" data-avatar="🚀">🚀</button>
+                        <button type="button" class="join-avatar-btn" data-avatar="🦊">🦊</button>
+                        <button type="button" class="join-avatar-btn" data-avatar="🤖">🤖</button>
+                        <button type="button" class="join-avatar-btn" data-avatar="⚡">⚡</button>
+                    </div>
+
+                    <div id="joinGatePwdRow">
+                        <label for="joinGatePwdInput">🔒 ROOM PASSWORD <small>(if required)</small>:</label>
+                        <input type="text" id="joinGatePwdInput" class="join-gate-input" maxlength="20" placeholder="Leave blank if open room" autocomplete="off">
+                    </div>
+                </div>
+
+                <div id="joinGateStatus" class="join-gate-status">
+                    Ready to join! Confirm your name above and tap Join Room.
+                </div>
+
+                <div class="join-gate-actions">
+                    <button type="button" id="confirmJoinGateBtn" class="btn-primary-large">
+                        🚀 JOIN ROOM ➔
+                    </button>
+                    <button type="button" id="cancelJoinGateBtn" class="btn-secondary">
+                        ← Back to Home
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- Host room creation loading card -->
+        <section class="view-panel" id="creatingRoomView" style="display: none;">
+            <div class="join-gate-card" style="padding: 36px 24px;">
+                <div style="font-size: 42px; margin-bottom: 10px;">🕹️</div>
+                <h2 style="margin: 0 0 8px;">Setting Up Your Room...</h2>
+                <p id="creatingRoomStatus" style="color: var(--text-muted); margin: 0;">Opening multiplayer room &amp; generating invite code...</p>
+            </div>
+        </section>
+
+        <!-- ==============================================
              1. LOBBY VIEW (Visible before game starts)
         =============================================== -->
-        <section class="view-panel" id="lobbyView">
+        <section class="view-panel" id="lobbyView" style="display: none;">
 
             <header class="lobby-header">
                 <p>PROJECT NOSTALGIA MULTIPLAYER</p>
@@ -44,10 +105,10 @@
             </header>
 
             <!-- Room Code Card -->
-            <div class="room-code-card">
-                <span class="card-caption">SHARE THIS 5-LETTER CODE WITH YOUR OPPONENT</span>
+            <div class="room-code-card" id="lobbyCodeCard">
+                <span class="card-caption" id="lobbyCodeCaption">SHARE THIS 5-LETTER CODE WITH YOUR OPPONENT</span>
                 <h2 class="code-display" id="lobbyRoomCode">-----</h2>
-                <div class="code-btn-group">
+                <div class="code-btn-group" id="lobbyShareButtons">
                     <button class="btn-action" id="copyCodeBtn">📋 Copy Code</button>
                     <button class="btn-action" id="copyLinkBtn">🔗 Copy Link</button>
                     <button class="btn-action btn-qr" id="showQRModalBtn">📷 Show QR</button>
@@ -57,7 +118,7 @@
             </div>
 
             <!-- Match Settings Card (Host can customize) -->
-            <div class="category-card">
+            <div class="category-card" id="hostSettingsCard">
                 <div class="settings-row">
                     <div>
                         <label for="modeSelect">GAME MODE:</label>
@@ -99,6 +160,12 @@
                 <small id="categoryHint">Host can change match settings</small>
             </div>
 
+            <!-- Read-only Match Rules Summary (Shown to Guest instead of disabled controls) -->
+            <div class="guest-settings-summary" id="guestSettingsSummary" style="display: none;">
+                <div class="guest-summary-title">📋 MATCH RULES (SET BY HOST)</div>
+                <div class="guest-summary-pills" id="guestSummaryPills"></div>
+            </div>
+
             <!-- Players in Room -->
             <div class="players-card">
                 <h3>PLAYERS IN ROOM (MAX 2)</h3>
@@ -116,6 +183,10 @@
             <button id="startGameBtn" class="btn-primary-large" disabled>
                 WAITING FOR PLAYER 2...
             </button>
+
+            <div id="guestWaitingBanner" class="guest-waiting-banner" style="display: none;">
+                ✅ Joined as Player 2! Waiting for host to start the match...
+            </div>
 
         </section>
 
@@ -200,18 +271,21 @@
             <div class="round-over-card" id="roundOverCard" style="display: none;">
                 <h2 id="roundOverTitle">ROUND WON!</h2>
                 <p id="roundOverMessage">The word was <strong>POKEMON</strong></p>
-                <div class="round-over-actions">
+                <div class="round-over-actions" id="roundOverActions">
                     <button class="btn-primary" id="nextRoundBtn">Play Next Round ➔</button>
                     <button class="btn-secondary" id="backToLobbyBtn">Return to Lobby</button>
                 </div>
+                <p id="roundOverWaitingNote" style="display: none; font-size: 13px; color: var(--text-muted); margin-top: 10px;">
+                    ⏳ Waiting for host to start the next round...
+                </p>
             </div>
 
         </section>
 
-        <!-- ROOM CHAT (always visible during lobby & game) -->
-        <div class="chat-section" id="roomChatSection">
+        <!-- ROOM CHAT (always visible once inside room during lobby & game) -->
+        <div class="chat-section" id="roomChatSection" style="display: none;">
             <div class="chat-header">
-                <span>💬 ROOM CHAT</span>
+                <span id="chatHeaderTitle">💬 ROOM CHAT</span>
             </div>
             <div class="chat-messages" id="chatMessages"></div>
             <div class="chat-input-row">
@@ -221,7 +295,7 @@
         </div>
 
         <!-- FLOATING REACTIONS BAR -->
-        <div class="reactions-bar">
+        <div class="reactions-bar" id="reactionsBar" style="display: none;">
             <span class="reactions-label">REACT:</span>
             <div class="reactions-buttons">
                 <button class="reaction-btn" data-emoji="👏">👏</button>

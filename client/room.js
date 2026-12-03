@@ -17,6 +17,9 @@ if (!roomCode) {
 
 // Local State
 let currentRoomState = null;
+let hasEnteredRoom = false;
+let isJoiningInProgress = false;
+let renderedChatIds = new Set();
 let playerName = getCookie("nostalgia_player_name") || localStorage.getItem("nostalgia_player_name") || "Player " + Math.floor(100 + Math.random() * 900);
 let playerAvatar = getCookie("nostalgia_player_avatar") || localStorage.getItem("nostalgia_player_avatar") || "👾";
 let activeTheme = localStorage.getItem("nostalgia_theme") || "paper";
@@ -57,9 +60,27 @@ const leaveRoomBtn = document.getElementById("leaveRoomBtn");
 const audioToggleBtn = document.getElementById("audioToggleBtn");
 const themeToggleBtn = document.getElementById("themeToggleBtn");
 
+// DOM Elements - Pre-Join Gate & Creating View
+const joinGateView = document.getElementById("joinGateView");
+const joinGateCodeBadge = document.getElementById("joinGateCodeBadge");
+const joinGateNameInput = document.getElementById("joinGateNameInput");
+const joinGateAvatarPicker = document.getElementById("joinGateAvatarPicker");
+const joinGatePwdInput = document.getElementById("joinGatePwdInput");
+const joinGateStatus = document.getElementById("joinGateStatus");
+const confirmJoinGateBtn = document.getElementById("confirmJoinGateBtn");
+const cancelJoinGateBtn = document.getElementById("cancelJoinGateBtn");
+const creatingRoomView = document.getElementById("creatingRoomView");
+const creatingRoomStatus = document.getElementById("creatingRoomStatus");
+
 // DOM Elements - Lobby View
 const lobbyView = document.getElementById("lobbyView");
 const lobbyRoomCodeEl = document.getElementById("lobbyRoomCode");
+const lobbyCodeCaption = document.getElementById("lobbyCodeCaption");
+const lobbyShareButtons = document.getElementById("lobbyShareButtons");
+const hostSettingsCard = document.getElementById("hostSettingsCard");
+const guestSettingsSummary = document.getElementById("guestSettingsSummary");
+const guestSummaryPills = document.getElementById("guestSummaryPills");
+const guestWaitingBanner = document.getElementById("guestWaitingBanner");
 const copyCodeBtn = document.getElementById("copyCodeBtn");
 const copyLinkBtn = document.getElementById("copyLinkBtn");
 const shareQRBtn = document.getElementById("shareQRBtn");
@@ -99,9 +120,14 @@ const roundOverTitle = document.getElementById("roundOverTitle");
 const roundOverMessage = document.getElementById("roundOverMessage");
 const nextRoundBtn = document.getElementById("nextRoundBtn");
 const backToLobbyBtn = document.getElementById("backToLobbyBtn");
+const roundOverActions = document.getElementById("roundOverActions");
+const roundOverWaitingNote = document.getElementById("roundOverWaitingNote");
+const reactionsBar = document.getElementById("reactionsBar");
 const reactionsArea = document.getElementById("reactionsArea");
 
 // Chat Elements
+const roomChatSection = document.getElementById("roomChatSection");
+const chatHeaderTitle = document.getElementById("chatHeaderTitle");
 const chatMessagesEl = document.getElementById("chatMessages");
 const chatInput = document.getElementById("chatInput");
 const sendChatBtn = document.getElementById("sendChatBtn");
@@ -140,7 +166,9 @@ function getMyId() {
 function isMe(player) {
     if (!player) return false;
     const myId = getMyId();
-    if (myId && player.id === myId) return true;
+    if (myId && player.id) {
+        return player.id === myId;
+    }
     return player.name === playerName;
 }
 
@@ -226,8 +254,6 @@ function startInactivityWatch() {
 net.on("roomUpdated", () => markActivity());
 net.on("guessResult", () => markActivity());
 net.on("chatMessage", () => markActivity());
-
-startInactivityWatch();
 
 // ===================================================
 // COPY & SHARE ACTIONS
@@ -376,16 +402,23 @@ if (roomLogoIndicator) {
 
 leaveRoomBtn.addEventListener("click", () => {
     if (window.soundFX) window.soundFX.playClick();
+    if (!hasEnteredRoom) {
+        net.leaveRoom();
+        window.location.href = "index.html";
+        return;
+    }
     if (confirm("Are you sure you want to exit the room?")) {
+        net.leaveRoom();
         window.location.href = "index.html";
     }
 });
 
 // ===================================================
-// NETWORK INITIALIZATION & JOINING
+// NETWORK INITIALIZATION & PRE-JOIN GATE
 // ===================================================
 
 const isHostParam = urlParams.get("host") === "true";
+const isAutoJoin = urlParams.get("autojoin") === "1";
 const urlPwd = urlParams.get("pwd") || "";
 let hostSettings = {};
 try {
@@ -393,30 +426,140 @@ try {
     if (raw) hostSettings = JSON.parse(raw);
 } catch (e) {}
 
-if (isHostParam) {
-    lobbyStatusEl.textContent = "Creating and hosting room...";
-    setTimeout(() => {
-        net.emit("createRoom", {
-            roomCode: roomCode,
-            playerName: playerName,
-            avatar: playerAvatar,
-            category: hostSettings.category || "random",
-            timerSeconds: hostSettings.timerSeconds || 0,
-            mode: hostSettings.mode || "standard",
-            password: hostSettings.password || ""
-        });
-    }, 500);
-} else {
-    lobbyStatusEl.textContent = "Connecting to room...";
-    setTimeout(() => {
-        net.emit("joinRoom", {
-            roomCode: roomCode,
-            playerName: playerName,
-            avatar: playerAvatar,
-            password: urlPwd
-        });
-    }, 500);
+function enterActiveRoom(state) {
+    if (!hasEnteredRoom) {
+        hasEnteredRoom = true;
+        isJoiningInProgress = false;
+        if (joinGateView) joinGateView.style.display = "none";
+        if (creatingRoomView) creatingRoomView.style.display = "none";
+        markActivity();
+        startInactivityWatch();
+    }
+    if (state) {
+        currentRoomState = state;
+        renderRoom(state);
+    }
 }
+
+function setJoinGateStatus(msg, statusType = "") {
+    if (!joinGateStatus) return;
+    joinGateStatus.textContent = msg;
+    joinGateStatus.className = "join-gate-status" + (statusType ? ` ${statusType}` : "");
+}
+
+function initJoinGateUI() {
+    if (!joinGateView) return;
+    joinGateView.style.display = "block";
+    if (lobbyView) lobbyView.style.display = "none";
+    if (gameView) gameView.style.display = "none";
+    if (roomChatSection) roomChatSection.style.display = "none";
+    if (reactionsBar) reactionsBar.style.display = "none";
+
+    if (joinGateCodeBadge) joinGateCodeBadge.textContent = roomCode;
+    if (joinGateNameInput) joinGateNameInput.value = playerName;
+    if (joinGatePwdInput && urlPwd) joinGatePwdInput.value = urlPwd;
+
+    if (joinGateAvatarPicker) {
+        const updateSelectedAvatar = () => {
+            joinGateAvatarPicker.querySelectorAll(".join-avatar-btn").forEach(btn => {
+                btn.classList.toggle("selected", btn.dataset.avatar === playerAvatar);
+            });
+        };
+        updateSelectedAvatar();
+
+        joinGateAvatarPicker.querySelectorAll(".join-avatar-btn").forEach(btn => {
+            btn.addEventListener("click", () => {
+                if (window.soundFX) window.soundFX.playClick();
+                playerAvatar = btn.dataset.avatar || "👾";
+                savePlayerIdentity(
+                    (joinGateNameInput && joinGateNameInput.value.trim()) || playerName,
+                    playerAvatar
+                );
+                updateSelectedAvatar();
+            });
+        });
+    }
+}
+
+function triggerJoinRoom() {
+    if (isJoiningInProgress || hasEnteredRoom) return;
+    isJoiningInProgress = true;
+
+    const chosenName = (joinGateNameInput && joinGateNameInput.value.trim().substring(0, 20)) || playerName;
+    const chosenPwd = (joinGatePwdInput && joinGatePwdInput.value.trim()) || urlPwd || "";
+    savePlayerIdentity(chosenName, playerAvatar);
+
+    if (confirmJoinGateBtn) {
+        confirmJoinGateBtn.disabled = true;
+        confirmJoinGateBtn.textContent = "⏳ CONNECTING TO ROOM...";
+    }
+    setJoinGateStatus(`Connecting to Room ${roomCode}...`, "status-connecting");
+
+    net.emit("joinRoom", {
+        roomCode: roomCode,
+        playerName: chosenName,
+        avatar: playerAvatar,
+        password: chosenPwd
+    });
+}
+
+if (confirmJoinGateBtn) {
+    confirmJoinGateBtn.addEventListener("click", () => {
+        if (window.soundFX) window.soundFX.playClick();
+        triggerJoinRoom();
+    });
+}
+
+if (joinGateNameInput) {
+    joinGateNameInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            triggerJoinRoom();
+        }
+    });
+}
+
+if (joinGatePwdInput) {
+    joinGatePwdInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            triggerJoinRoom();
+        }
+    });
+}
+
+if (cancelJoinGateBtn) {
+    cancelJoinGateBtn.addEventListener("click", () => {
+        if (window.soundFX) window.soundFX.playClick();
+        net.leaveRoom();
+        window.location.href = "index.html";
+    });
+}
+
+if (isHostParam) {
+    if (creatingRoomView) creatingRoomView.style.display = "block";
+    if (creatingRoomStatus) creatingRoomStatus.textContent = `Opening room ${roomCode} & generating invite code...`;
+    net.emit("createRoom", {
+        roomCode: roomCode,
+        playerName: playerName,
+        avatar: playerAvatar,
+        category: hostSettings.category || "random",
+        timerSeconds: hostSettings.timerSeconds || 0,
+        mode: hostSettings.mode || "standard",
+        password: hostSettings.password || ""
+    });
+} else {
+    initJoinGateUI();
+    if (isAutoJoin) {
+        setTimeout(() => triggerJoinRoom(), 200);
+    }
+}
+
+net.on("connectionStatus", (msg) => {
+    if (!hasEnteredRoom && joinGateView && joinGateView.style.display !== "none") {
+        setJoinGateStatus(msg, "status-connecting");
+    }
+});
 
 net.on("roomCreated", (data) => {
     if (data && data.roomCode) {
@@ -424,15 +567,36 @@ net.on("roomCreated", (data) => {
         headerRoomCodeEl.textContent = data.roomCode;
         lobbyRoomCodeEl.textContent = data.roomCode;
     }
+    enterActiveRoom(currentRoomState);
+});
+
+net.on("roomJoined", (data) => {
+    if (data && data.roomCode) {
+        activeRoomCode = data.roomCode;
+        headerRoomCodeEl.textContent = data.roomCode;
+        lobbyRoomCodeEl.textContent = data.roomCode;
+    }
+    enterActiveRoom(data && data.state ? data.state : currentRoomState);
 });
 
 net.on("joinError", (err) => {
+    isJoiningInProgress = false;
+    if (!hasEnteredRoom && joinGateView) {
+        if (confirmJoinGateBtn) {
+            confirmJoinGateBtn.disabled = false;
+            confirmJoinGateBtn.textContent = "🔄 RETRY JOIN ROOM ➔";
+        }
+        setJoinGateStatus(`❌ ${err}`, "status-error");
+        return;
+    }
     alert(err);
+    net.leaveRoom();
     window.location.href = "index.html";
 });
 
 net.on("roomError", (err) => {
     alert(err);
+    net.leaveRoom();
     window.location.href = "index.html";
 });
 
@@ -441,18 +605,32 @@ net.on("roomError", (err) => {
 // ===================================================
 
 net.on("roomUpdated", (state) => {
-    if (state && state.roomCode) {
+    if (!state) return;
+    if (state.roomCode) {
+        activeRoomCode = state.roomCode;
         headerRoomCodeEl.textContent = state.roomCode;
         lobbyRoomCodeEl.textContent = state.roomCode;
+    }
+    if (!hasEnteredRoom) {
+        // Only enter room automatically if we are actually in players list (host or joined guest)
+        const amInPlayers = (state.players || []).some(p => isMe(p));
+        if (!amInPlayers) return;
+        enterActiveRoom(state);
+        return;
     }
     currentRoomState = state;
     renderRoom(state);
 });
 
 net.on("gameStarted", (state) => {
+    if (!state) return;
     currentRoomState = state;
     if (window.soundFX) window.soundFX.playClick();
-    renderRoom(state);
+    if (!hasEnteredRoom) {
+        enterActiveRoom(state);
+    } else {
+        renderRoom(state);
+    }
 });
 
 net.on("playerJoinedAnnouncement", (msg) => {
@@ -494,6 +672,7 @@ net.on("guessResult", (data) => {
 });
 
 net.on("roomDisbanded", (msg) => {
+    net.leaveRoom();
     alert(msg || "⏳ Room disbanded due to inactivity.");
     window.location.href = "index.html";
 });
@@ -502,11 +681,21 @@ net.on("roomDisbanded", (msg) => {
 // RENDER FUNCTIONS
 // ===================================================
 
+const CATEGORY_LABELS = {
+    random: "🎲 Random Mix",
+    nostalgia: "📼 90s & 2000s Nostalgia",
+    videogames: "🕹️ Classic Video Games",
+    cartoons: "📺 Cartoons & Movies",
+    tech: "💾 Retro Tech & Computing",
+    treats: "🍭 Childhood Treats & Snacks",
+    animals: "🐾 Animals & Nature"
+};
+
 function renderRoom(state) {
-    if (!state) return;
+    if (!state || !hasEnteredRoom) return;
 
     const me = state.players.find(p => isMe(p)) || state.players[0] || { isHost: false };
-    const isHost = me.isHost;
+    const isHost = Boolean(me.isHost);
 
     if (state.gameState === "lobby") {
         lobbyView.style.display = "block";
@@ -518,6 +707,24 @@ function renderRoom(state) {
         renderGame(state, me);
     }
 
+    // Show room chat & reactions only after entering room
+    // Display chat prominently when opponent is in room (or let players see chat panel in active room)
+    const hasOtherPlayers = state.players && state.players.length >= 2;
+    if (roomChatSection) {
+        roomChatSection.style.display = hasOtherPlayers ? "block" : "none";
+    }
+    if (reactionsBar) {
+        reactionsBar.style.display = hasOtherPlayers ? "flex" : "none";
+    }
+    if (chatHeaderTitle) {
+        const opponent = (state.players || []).find(p => !isMe(p));
+        chatHeaderTitle.textContent = opponent
+            ? `💬 ROOM CHAT WITH ${opponent.avatar || "🎮"} ${opponent.name.toUpperCase()}`
+            : "💬 ROOM CHAT";
+    }
+
+    appendMissingChatMessages(state.chatMessages || []);
+
     // Update player count pill in header
     const playerCountEl = document.getElementById("headerPlayerCount");
     if (playerCountEl && state.players) {
@@ -527,29 +734,57 @@ function renderRoom(state) {
 
 // 1. Render Lobby Screen
 function renderLobby(state, isHost) {
-    if (modeSelect) {
-        modeSelect.value = state.mode || "standard";
-        modeSelect.disabled = !isHost;
-        // Show/hide category group
-        if (categorySelectGroup) {
-            categorySelectGroup.style.display = (state.mode === "custom") ? "none" : "block";
+    if (lobbyCodeCaption) {
+        lobbyCodeCaption.textContent = isHost
+            ? "SHARE THIS 5-LETTER CODE WITH YOUR OPPONENT"
+            : "CONNECTED TO MULTIPLAYER ROOM";
+    }
+    if (lobbyShareButtons) {
+        lobbyShareButtons.style.display = isHost ? "flex" : "none";
+    }
+
+    if (hostSettingsCard) {
+        hostSettingsCard.style.display = isHost ? "block" : "none";
+    }
+    if (guestSettingsSummary) {
+        guestSettingsSummary.style.display = isHost ? "none" : "block";
+        if (!isHost && guestSummaryPills) {
+            const modeLabel = state.mode === "custom" ? "✍️ Custom Puzzle Creator" : "📖 Standard Word Bank";
+            const catLabel = CATEGORY_LABELS[state.category] || "🎲 Random Mix";
+            const timerLabel = state.timerSeconds > 0 ? `⏱️ ${state.timerSeconds}s Turn Timer` : "⏱️ No Timer";
+            const lockLabel = state.hasPassword ? "🔒 Password Protected" : "🔓 Open Room";
+
+            guestSummaryPills.innerHTML = `
+                <span class="guest-rule-pill">${modeLabel}</span>
+                ${state.mode !== "custom" ? `<span class="guest-rule-pill">${catLabel}</span>` : ""}
+                <span class="guest-rule-pill">${timerLabel}</span>
+                <span class="guest-rule-pill">${lockLabel}</span>
+            `;
         }
     }
 
-    categorySelect.value = state.category || "random";
-    categorySelect.disabled = !isHost;
+    if (isHost) {
+        if (modeSelect) {
+            modeSelect.value = state.mode || "standard";
+            modeSelect.disabled = false;
+            if (categorySelectGroup) {
+                categorySelectGroup.style.display = (state.mode === "custom") ? "none" : "block";
+            }
+        }
 
-    timerSelect.value = (state.timerSeconds || 0).toString();
-    timerSelect.disabled = !isHost;
+        categorySelect.value = state.category || "random";
+        categorySelect.disabled = false;
 
-    if (roomPasswordInput) {
-        roomPasswordInput.disabled = !isHost;
-        if (state.password && isHost) roomPasswordInput.placeholder = "Password set ✓";
+        timerSelect.value = (state.timerSeconds || 0).toString();
+        timerSelect.disabled = false;
+
+        if (roomPasswordInput) {
+            roomPasswordInput.disabled = false;
+            if (state.hasPassword) roomPasswordInput.placeholder = "Password set ✓";
+        }
+
+        categoryHint.textContent = "Host: customize game mode, category and timer";
     }
-
-    categoryHint.textContent = isHost
-        ? "Host: customize game mode, category and timer"
-        : "Waiting for host to configure match settings";
 
     // Players list
     playersListEl.innerHTML = "";
@@ -559,7 +794,7 @@ function renderLobby(state, isHost) {
         item.innerHTML = `
             <div class="player-avatar">${p.avatar || "👾"}</div>
             <div class="player-info">
-                <span class="player-name">${p.name} ${isMe(p) ? "(You)" : ""}</span>
+                <span class="player-name">${escapeHtml(p.name)} ${isMe(p) ? "(You)" : ""}</span>
                 <span class="player-badge-tag">${p.isHost ? "👑 Host" : `Player ${idx + 1}`} • Score: ${p.score}</span>
             </div>
         `;
@@ -573,23 +808,28 @@ function renderLobby(state, isHost) {
         playersListEl.appendChild(waitingItem);
     }
 
-    if (state.players.length >= 2) {
-        lobbyStatusEl.textContent = isHost
-            ? "✅ Ready! Both players connected."
-            : "Both players connected! Waiting for host to start...";
-        startGameBtn.disabled = !isHost;
-        startGameBtn.textContent = isHost
-            ? (state.mode === "custom" ? "✍️ CRAFT YOUR PUZZLE ➔" : "START MATCH ➔")
-            : "WAITING FOR HOST TO START...";
-    } else {
-        lobbyStatusEl.textContent = "Waiting for Player 2 to join with code...";
-        if (isHost) {
+    const hostPlayer = state.players.find(p => p.isHost) || state.players[0];
+
+    if (isHost) {
+        startGameBtn.style.display = "block";
+        if (guestWaitingBanner) guestWaitingBanner.style.display = "none";
+
+        if (state.players.length >= 2) {
+            lobbyStatusEl.textContent = "✅ Ready! Both players connected.";
+            startGameBtn.disabled = false;
+            startGameBtn.textContent = state.mode === "custom" ? "✍️ CRAFT YOUR PUZZLE ➔" : "START MATCH ➔";
+        } else {
+            lobbyStatusEl.textContent = "Waiting for Player 2 to join with code...";
             startGameBtn.disabled = false;
             startGameBtn.textContent = state.mode === "custom" ? "✍️ CRAFT SOLO PUZZLE ➔" : "START PRACTICE (SOLO)";
-        } else {
-            startGameBtn.disabled = true;
-            startGameBtn.textContent = "WAITING FOR PLAYERS...";
         }
+    } else {
+        startGameBtn.style.display = "none";
+        if (guestWaitingBanner) {
+            guestWaitingBanner.style.display = "block";
+            guestWaitingBanner.textContent = `✅ You are in the match as Player 2! Waiting for ${hostPlayer ? hostPlayer.name : "Host"} to start...`;
+        }
+        lobbyStatusEl.textContent = "Connected to host! Match starts when host clicks Start.";
     }
 
     // Host-only controls: Show QR and WhatsApp share only for host
@@ -601,9 +841,13 @@ function renderLobby(state, isHost) {
 
 // Settings changes (Host only)
 function pushSettings() {
+    if (currentRoomState) {
+        const me = currentRoomState.players.find(p => isMe(p));
+        if (me && !me.isHost) return;
+    }
     const pwd = roomPasswordInput ? roomPasswordInput.value.trim() : "";
     net.emit("updateSettings", {
-        roomCode: roomCode,
+        roomCode: activeRoomCode || roomCode,
         category: categorySelect.value,
         timerSeconds: timerSelect.value,
         mode: modeSelect ? modeSelect.value : "standard",
@@ -614,7 +858,6 @@ function pushSettings() {
 if (modeSelect) {
     modeSelect.addEventListener("change", () => {
         if (window.soundFX) window.soundFX.playClick();
-        // Show/hide category group
         if (categorySelectGroup) {
             categorySelectGroup.style.display = modeSelect.value === "custom" ? "none" : "block";
         }
@@ -650,16 +893,21 @@ function isCreatorForThisRound(state) {
     const creatorIndex = roundNum % 2;
     const creator = state.players[creatorIndex];
     if (!creator) return false;
-    return creator.id === myId || creator.name === playerName;
+    if (myId && creator.id) return creator.id === myId;
+    return creator.name === playerName;
 }
 
 startGameBtn.addEventListener("click", () => {
+    if (currentRoomState) {
+        const me = currentRoomState.players.find(p => isMe(p));
+        if (me && !me.isHost) return;
+    }
     if (window.soundFX) window.soundFX.playClick();
 
     if (currentRoomState && currentRoomState.mode === "custom") {
         openPuzzleBuilder("start");
     } else {
-        net.emit("startGame", { roomCode: roomCode });
+        net.emit("startGame", { roomCode: activeRoomCode || roomCode });
     }
 });
 
@@ -844,7 +1092,7 @@ launchPuzzleBtn.addEventListener("click", () => {
         creatorName: playerName
     };
 
-    net.emit(_pendingLaunchEvent, { roomCode, customPuzzle });
+    net.emit(_pendingLaunchEvent, { roomCode: activeRoomCode || roomCode, customPuzzle });
 });
 
 // ===================================================
@@ -892,11 +1140,11 @@ function renderGame(state, me) {
     scoreboard.innerHTML = "";
     state.players.forEach(p => {
         const card = document.createElement("div");
-        const isCurrentTurn = (game.currentTurnId === p.id || game.currentTurnName === p.name) && state.gameState === "playing";
+        const isCurrentTurn = (game.currentTurnId ? game.currentTurnId === p.id : game.currentTurnName === p.name) && state.gameState === "playing";
         card.className = `score-card ${isCurrentTurn ? "active-turn" : ""}`;
         card.innerHTML = `
             <span class="score-avatar">${p.avatar || "👾"}</span>
-            <span class="score-name">${p.isHost ? "👑 " : ""}${p.name} ${isMe(p) ? "(You)" : ""}</span>
+            <span class="score-name">${p.isHost ? "👑 " : ""}${escapeHtml(p.name)} ${isMe(p) ? "(You)" : ""}</span>
             <span class="score-points">${p.score} pts</span>
             ${p.roundsWon > 0 ? `<span>⭐ ${p.roundsWon}</span>` : ""}
         `;
@@ -938,6 +1186,15 @@ function renderGame(state, me) {
             badge.style.cssText = "font-size:12px;color:var(--text-muted);margin-top:6px;";
             badge.textContent = `✍️ Puzzle crafted by ${game.puzzleCreatorName}`;
             roundOverMessage.appendChild(badge);
+        }
+
+        // Host controls Next Round in standard mode (or creator in custom mode)
+        const canControlNextRound = me.isHost || (state.mode === "custom" && isCreatorForThisRound(state));
+        if (roundOverActions) {
+            roundOverActions.style.display = canControlNextRound ? "flex" : "none";
+        }
+        if (roundOverWaitingNote) {
+            roundOverWaitingNote.style.display = canControlNextRound ? "none" : "block";
         }
     }
 
@@ -1055,7 +1312,7 @@ function handleGuess(letter) {
     if (window.soundFX) window.soundFX.playKeyPress();
 
     net.emit("guessLetter", {
-        roomCode: roomCode,
+        roomCode: activeRoomCode || roomCode,
         letter: letter
     });
 }
@@ -1063,6 +1320,7 @@ function handleGuess(letter) {
 // Physical Keyboard Listener
 window.addEventListener("keydown", (e) => {
     if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+    if (!hasEnteredRoom) return;
     const key = e.key.toUpperCase();
     if (/^[A-Z]$/.test(key)) {
         handleGuess(key);
@@ -1079,7 +1337,7 @@ nextRoundBtn.addEventListener("click", () => {
         // In custom mode, open puzzle builder for the next creator
         openPuzzleBuilder("nextRound");
     } else {
-        net.emit("nextRound", { roomCode: roomCode });
+        net.emit("nextRound", { roomCode: activeRoomCode || roomCode });
     }
 });
 
@@ -1094,18 +1352,24 @@ backToLobbyBtn.addEventListener("click", () => {
 // IN-GAME CHAT
 // ===================================================
 
-function renderChat(messages) {
-    chatMessagesEl.innerHTML = "";
-    messages.forEach(msg => {
-        const b = document.createElement("div");
-        b.className = "chat-bubble";
-        b.innerHTML = `
-            <span class="chat-sender">${msg.avatar || "👾"} ${msg.sender}:</span>
-            <span class="chat-text">${escapeHtml(msg.text)}</span>
-        `;
-        chatMessagesEl.appendChild(b);
-    });
+function appendChatBubble(msg) {
+    if (!msg) return;
+    const key = msg.id ? String(msg.id) : `${msg.sender}:${msg.text}:${msg.time || ""}`;
+    if (renderedChatIds.has(key)) return;
+    renderedChatIds.add(key);
+
+    const b = document.createElement("div");
+    b.className = "chat-bubble";
+    b.innerHTML = `
+        <span class="chat-sender">${msg.avatar || "👾"} ${escapeHtml(msg.sender)}:</span>
+        <span class="chat-text">${escapeHtml(msg.text)}</span>
+    `;
+    chatMessagesEl.appendChild(b);
     chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
+}
+
+function appendMissingChatMessages(messages) {
+    (messages || []).forEach(msg => appendChatBubble(msg));
 }
 
 function escapeHtml(str) {
@@ -1117,7 +1381,7 @@ function sendChat() {
     if (!text) return;
 
     net.emit("sendChatMessage", {
-        roomCode: roomCode,
+        roomCode: activeRoomCode || roomCode,
         playerName: playerName,
         avatar: playerAvatar,
         text: text
@@ -1135,14 +1399,7 @@ chatInput.addEventListener("keydown", (e) => {
 });
 
 net.on("chatMessage", (msg) => {
-    const b = document.createElement("div");
-    b.className = "chat-bubble";
-    b.innerHTML = `
-        <span class="chat-sender">${msg.avatar || "👾"} ${msg.sender}:</span>
-        <span class="chat-text">${escapeHtml(msg.text)}</span>
-    `;
-    chatMessagesEl.appendChild(b);
-    chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
+    appendChatBubble(msg);
 });
 
 // ===================================================
@@ -1155,7 +1412,7 @@ document.querySelectorAll(".reaction-btn").forEach(btn => {
         if (!emoji) return;
         if (window.soundFX) window.soundFX.playClick();
         net.emit("sendReaction", {
-            roomCode: roomCode,
+            roomCode: activeRoomCode || roomCode,
             emoji: emoji,
             playerName: playerName
         });

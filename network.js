@@ -5,18 +5,49 @@
 // 2. PeerJS / WebRTC (100% serverless on GitHub Pages)
 // ===================================================
 
+const NOSTALGIA_ICE_SERVERS = [
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun1.l.google.com:19302" },
+    { urls: "stun:stun2.l.google.com:19302" },
+    { urls: "stun:global.stun.twilio.com:3478" },
+    {
+        urls: "turn:openrelay.metered.ca:80",
+        username: "openrelayproject",
+        credential: "openrelayproject"
+    },
+    {
+        urls: "turn:openrelay.metered.ca:443",
+        username: "openrelayproject",
+        credential: "openrelayproject"
+    },
+    {
+        urls: "turn:openrelay.metered.ca:443?transport=tcp",
+        username: "openrelayproject",
+        credential: "openrelayproject"
+    }
+];
+
 class NetworkAdapter {
     constructor() {
         this.listeners = {};
-        this.mode = "detecting"; // 'socket' | 'webrtc'
+        this.mode = "detecting"; // 'detecting' | 'socket' | 'webrtc'
         this.socket = null;
         this.peer = null;
         this.connections = []; // For Host in WebRTC mode
+        this.guestConn = null; // Active joined guest connection on Host
         this.connToHost = null; // For Guest in WebRTC mode
         this.isHost = false;
         this.roomState = null;
         this.roomCode = null;
         this.timerInterval = null;
+        this.pendingQueue = [];
+        this._detectTimer = null;
+        this._joinSessionId = 0;
+        this._joinRetryTimer = null;
+        this._joinAttemptTimer = null;
+        this._guestJoined = false;
+        this._onGuestJoinedSuccess = null;
+        this._onGuestJoinError = null;
 
         this.init();
     }
@@ -35,11 +66,13 @@ class NetworkAdapter {
     }
 
     init() {
-        // If hosted on GitHub Pages or static domains, or if io is not loaded or fails, use WebRTC
-        const isStaticHost = window.location.hostname.includes("github.io") ||
+        const host = window.location.hostname;
+        const isStaticHost = host.includes("github.io") ||
                              window.location.protocol === "file:" ||
-                             window.location.hostname.includes("pages.dev") ||
-                             window.location.hostname.includes("projectnostalgia.com");
+                             host.includes("pages.dev") ||
+                             host.includes("netlify.app") ||
+                             host.includes("vercel.app") ||
+                             host.includes("projectnostalgia.com");
 
         if (isStaticHost || typeof io === "undefined") {
             this.mode = "webrtc";
@@ -50,18 +83,36 @@ class NetworkAdapter {
         try {
             this.socket = io({
                 reconnectionAttempts: 1,
-                timeout: 1200
+                timeout: 1500
             });
 
+            // Fallback guard in case Socket.IO stalls silently
+            this._detectTimer = setTimeout(() => {
+                if (this.mode === "detecting") {
+                    console.warn("[Network] Socket.IO detection timed out. Switching to WebRTC P2P mode.");
+                    this.switchToWebRTC();
+                }
+            }, 1600);
+
             this.socket.on("connect", () => {
-                this.mode = "socket";
-                console.log("[Network] Connected to Node Socket.IO backend:", this.socket.id);
+                if (this._detectTimer) {
+                    clearTimeout(this._detectTimer);
+                    this._detectTimer = null;
+                }
+                if (this.mode === "detecting") {
+                    this.mode = "socket";
+                    console.log("[Network] Connected to Node Socket.IO backend:", this.socket.id);
+                    this.flushPendingQueue();
+                } else if (this.mode === "webrtc") {
+                    // Already fell back to WebRTC; close unused socket
+                    try { this.socket.disconnect(); } catch (e) {}
+                }
             });
 
             this.socket.on("connect_error", () => {
                 if (this.mode === "detecting") {
                     console.warn("[Network] Socket.IO connection unavailable. Switching to WebRTC P2P mode.");
-                    this.mode = "webrtc";
+                    this.switchToWebRTC();
                 }
             });
 
@@ -69,7 +120,7 @@ class NetworkAdapter {
                 "roomCreated", "roomJoined", "roomUpdated", "gameStarted",
                 "guessResult", "turnNotice", "playerJoinedAnnouncement",
                 "playerLeftAnnouncement", "reactionReceived", "chatMessage",
-                "joinError", "roomError"
+                "joinError", "roomError", "roomDisbanded"
             ];
 
             socketEvents.forEach(evt => {
@@ -77,25 +128,65 @@ class NetworkAdapter {
             });
 
         } catch (e) {
-            this.mode = "webrtc";
+            this.switchToWebRTC();
         }
     }
 
+    switchToWebRTC() {
+        if (this._detectTimer) {
+            clearTimeout(this._detectTimer);
+            this._detectTimer = null;
+        }
+        this.mode = "webrtc";
+        if (this.socket) {
+            try { this.socket.disconnect(); } catch (e) {}
+        }
+        this.flushPendingQueue();
+    }
+
+    flushPendingQueue() {
+        const queued = this.pendingQueue.splice(0, this.pendingQueue.length);
+        queued.forEach(({ event, payload }) => this.emit(event, payload));
+    }
+
     emit(event, payload) {
-        if (this.mode === "socket" && this.socket && this.socket.connected) {
-            this.socket.emit(event, payload);
+        if (this.mode === "socket") {
+            if (this.socket && this.socket.connected) {
+                this.socket.emit(event, payload);
+            } else {
+                this.pendingQueue.push({ event, payload });
+            }
         } else if (this.mode === "webrtc") {
             this.handleWebRTCAction(event, payload);
         } else {
-            // Still detecting Socket.IO: wait briefly or fallback immediately
-            if (this.socket && this.socket.connected) {
-                this.mode = "socket";
-                this.socket.emit(event, payload);
-            } else {
-                this.mode = "webrtc";
-                this.handleWebRTCAction(event, payload);
-            }
+            // Still detecting Socket.IO vs static host: queue briefly until resolved
+            this.pendingQueue.push({ event, payload });
         }
+    }
+
+    leaveRoom() {
+        this._joinSessionId++;
+        if (this._joinRetryTimer) clearTimeout(this._joinRetryTimer);
+        if (this._joinAttemptTimer) clearTimeout(this._joinAttemptTimer);
+        if (this.connToHost) {
+            try { this.connToHost.close(); } catch (e) {}
+            this.connToHost = null;
+        }
+        if (this.connections && this.connections.length) {
+            this.connections.forEach(c => {
+                try { c.close(); } catch (e) {}
+            });
+            this.connections = [];
+        }
+        this.guestConn = null;
+        if (this.peer) {
+            try { this.peer.destroy(); } catch (e) {}
+            this.peer = null;
+        }
+        if (this.socket && this.socket.connected) {
+            try { this.socket.disconnect(); } catch (e) {}
+        }
+        this.roomState = null;
     }
 
     // ===============================================
@@ -153,7 +244,7 @@ class NetworkAdapter {
 
     initHostPeer(peerId, payload, code) {
         if (typeof Peer === "undefined") {
-            alert("PeerJS library is loading. Please try again in a moment.");
+            this.emitEvent("roomError", "PeerJS library is still loading. Please refresh and try again.");
             return;
         }
 
@@ -169,12 +260,7 @@ class NetworkAdapter {
                 secure: true,
                 debug: 1,
                 config: {
-                    iceServers: [
-                        { urls: "stun:stun.l.google.com:19302" },
-                        { urls: "stun:stun1.l.google.com:19302" },
-                        { urls: "stun:stun2.l.google.com:19302" },
-                        { urls: "stun:global.stun.twilio.com:3478" }
-                    ]
+                    iceServers: NOSTALGIA_ICE_SERVERS
                 }
             });
 
@@ -212,6 +298,13 @@ class NetworkAdapter {
                 this.setupHostConnection(conn);
             });
 
+            this.peer.on("disconnected", () => {
+                console.warn("[WebRTC Host] Signaling disconnected, attempting reconnect...");
+                if (this.peer && !this.peer.destroyed) {
+                    try { this.peer.reconnect(); } catch (e) {}
+                }
+            });
+
             this.peer.on("error", (err) => {
                 console.error("[WebRTC Host Error]", err);
                 if (err.type === "unavailable-id") {
@@ -219,9 +312,11 @@ class NetworkAdapter {
                     const newCode = this.generateCode();
                     this.roomCode = newCode;
                     if (window.history && window.history.replaceState) {
-                        window.history.replaceState({}, '', `?code=${newCode}&host=true`);
+                        window.history.replaceState({}, "", `?code=${newCode}&host=true`);
                     }
                     this.webrtcCreateRoom({ ...payload, roomCode: newCode });
+                } else if (!this.roomState && (err.type === "network" || err.type === "server-error" || err.type === "socket-error")) {
+                    this.emitEvent("roomError", "Could not connect to multiplayer signaling server. Please check your internet connection.");
                 }
             });
 
@@ -231,8 +326,10 @@ class NetworkAdapter {
     }
 
     setupHostConnection(conn) {
+        conn._isJoinedGuest = false;
+
         conn.on("open", () => {
-            console.log("[WebRTC Host] Guest connected:", conn.peer);
+            console.log("[WebRTC Host] Guest peer data channel open:", conn.peer);
             this.connections.push(conn);
         });
 
@@ -241,33 +338,71 @@ class NetworkAdapter {
         });
 
         conn.on("close", () => {
-            console.log("[WebRTC Host] Guest disconnected");
+            console.log("[WebRTC Host] Connection closed:", conn.peer);
             this.connections = this.connections.filter(c => c !== conn);
-            if (this.roomState && this.roomState.players.length > 1) {
+
+            // Only remove guest player if THIS connection was the active joined guest
+            if (conn._isJoinedGuest && conn === this.guestConn && this.roomState && this.roomState.players.length > 1) {
+                this.guestConn = null;
                 const leaving = this.roomState.players[1];
                 this.roomState.players.splice(1, 1);
+
+                if (this.roomState.gameState === "playing" && this.roomState.game && this.roomState.game.turnPlayerId === "guest") {
+                    this.roomState.game.currentTurnIndex = 0;
+                    this.roomState.game.turnPlayerId = this.roomState.players[0].id;
+                    this.roomState.game.turnPlayerName = this.roomState.players[0].name;
+                }
+
                 this.broadcast("playerLeftAnnouncement", `${leaving.name} left the room.`);
                 this.broadcastRoomState();
             }
         });
+
+        conn.on("error", (err) => {
+            console.warn("[WebRTC Host Conn Error]", err);
+        });
     }
 
     handleHostReceivedData(msg, conn) {
-        if (!msg || !msg.type) return;
+        if (!msg || !msg.type || !this.roomState) return;
 
         switch (msg.type) {
-            case "guestJoin":
-                if (this.roomState.players.length >= 2) {
-                    conn.send({ type: "joinError", error: "Room is already full." });
+            case "guestJoin": {
+                // Check if guest is reconnecting on a fresh retry connection
+                const existingGuest = this.roomState.players.find(p => p.id === "guest");
+                const isSamePeerReconnect = existingGuest && (
+                    existingGuest._peerId === conn.peer ||
+                    !this.guestConn ||
+                    !this.guestConn.open
+                );
+
+                if (this.roomState.players.length >= 2 && !isSamePeerReconnect) {
+                    conn.send({ type: "joinError", error: "Room is already full (maximum 2 players)." });
                     return;
                 }
+
                 // Password check in WebRTC mode
                 if (this.roomState.password && this.roomState.password !== (msg.password || "").trim()) {
-                    conn.send({ type: "joinError", error: "🔒 Incorrect room password." });
+                    conn.send({ type: "joinError", error: "🔒 Incorrect room password. Please check with the host." });
                     return;
                 }
+
+                conn._isJoinedGuest = true;
+                this.guestConn = conn;
+
+                if (existingGuest) {
+                    existingGuest.name = (msg.playerName || existingGuest.name || "Player 2").substring(0, 20);
+                    existingGuest.avatar = msg.avatar || existingGuest.avatar || "🎮";
+                    existingGuest._peerId = conn.peer;
+                    const state = this.getSanitizedState();
+                    conn.send({ type: "roomJoined", roomCode: this.roomState.roomCode, state });
+                    this.broadcastRoomState();
+                    return;
+                }
+
                 const guestPlayer = {
                     id: "guest",
+                    _peerId: conn.peer,
                     name: (msg.playerName || "Player 2").substring(0, 20),
                     avatar: msg.avatar || "🎮",
                     score: 0,
@@ -276,56 +411,111 @@ class NetworkAdapter {
                 };
                 this.roomState.players.push(guestPlayer);
 
-                conn.send({ type: "roomJoined", roomCode: this.roomState.roomCode });
+                const sysMsg = {
+                    id: Date.now(),
+                    sender: "SYSTEM",
+                    avatar: "📢",
+                    text: `${guestPlayer.name} joined the room!`,
+                    time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                };
+                this.roomState.chatMessages.push(sysMsg);
+                if (this.roomState.chatMessages.length > 30) this.roomState.chatMessages.shift();
+
+                const state = this.getSanitizedState();
+                conn.send({ type: "roomJoined", roomCode: this.roomState.roomCode, state });
+                this.emitEvent("chatMessage", sysMsg);
                 this.broadcast("playerJoinedAnnouncement", `${guestPlayer.name} joined!`);
                 this.broadcastRoomState();
                 break;
+            }
 
             case "guessLetter":
                 this.processGuess(msg.letter, "guest");
                 break;
 
             case "startGame":
-                this.webrtcStartGame(msg);
+                // Host-only control: ignore guest attempts to start in standard lobby
                 break;
 
             case "nextRound":
-                this.webrtcNextRound(msg);
+                // Only allowed from guest in custom mode when guest crafts next round
+                if (this.roomState.mode === "custom") {
+                    this.webrtcNextRound(msg);
+                }
                 break;
 
             case "sendReaction":
                 this.broadcast("reactionReceived", msg);
                 break;
 
-            case "sendChatMessage":
+            case "sendChatMessage": {
                 const chatMsg = {
                     id: Date.now(),
                     sender: msg.sender,
                     avatar: msg.avatar,
-                    text: msg.text,
-                    time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                    text: (msg.text || "").substring(0, 100),
+                    time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
                 };
                 this.roomState.chatMessages.push(chatMsg);
                 if (this.roomState.chatMessages.length > 30) this.roomState.chatMessages.shift();
                 this.broadcast("chatMessage", chatMsg);
                 break;
+            }
         }
     }
 
     webrtcJoinRoom(payload) {
         this.isHost = false;
         const code = (payload.roomCode || "").trim().toUpperCase();
+        this.roomCode = code;
         const hostPeerId = this.getPeerPrefix(code);
 
         if (typeof Peer === "undefined") {
-            alert("PeerJS library is loading. Please try again in a moment.");
+            this.emitEvent("joinError", "Multiplayer library is still loading. Please try again.");
             return;
         }
+
+        // Invalidate any prior join attempt
+        this._joinSessionId++;
+        const sessionId = this._joinSessionId;
+        if (this._joinRetryTimer) clearTimeout(this._joinRetryTimer);
+        if (this._joinAttemptTimer) clearTimeout(this._joinAttemptTimer);
+
+        this._guestJoined = false;
+        let failed = false;
+        let retryCount = 0;
+        const maxRetries = 4;
+        let activeConn = null;
+
+        const isStale = () => sessionId !== this._joinSessionId || this._guestJoined || failed;
+
+        const cleanupTimers = () => {
+            if (this._joinRetryTimer) {
+                clearTimeout(this._joinRetryTimer);
+                this._joinRetryTimer = null;
+            }
+            if (this._joinAttemptTimer) {
+                clearTimeout(this._joinAttemptTimer);
+                this._joinAttemptTimer = null;
+            }
+        };
+
+        this._onGuestJoinedSuccess = () => {
+            this._guestJoined = true;
+            cleanupTimers();
+        };
+
+        this._onGuestJoinError = () => {
+            failed = true;
+            cleanupTimers();
+        };
 
         try {
             if (this.peer) {
                 try { this.peer.destroy(); } catch (e) {}
             }
+
+            this.emitEvent("connectionStatus", "Connecting to multiplayer network...");
 
             this.peer = new Peer({
                 host: "0.peerjs.com",
@@ -334,28 +524,59 @@ class NetworkAdapter {
                 secure: true,
                 debug: 1,
                 config: {
-                    iceServers: [
-                        { urls: "stun:stun.l.google.com:19302" },
-                        { urls: "stun:stun1.l.google.com:19302" },
-                        { urls: "stun:stun2.l.google.com:19302" },
-                        { urls: "stun:global.stun.twilio.com:3478" }
-                    ]
+                    iceServers: NOSTALGIA_ICE_SERVERS
                 }
             });
 
-            let retryCount = 0;
-            const maxRetries = 3;
+            const scheduleRetry = (reason, delayMs = 1500) => {
+                if (isStale()) return;
+                cleanupTimers();
+                if (activeConn) {
+                    try { activeConn.close(); } catch (e) {}
+                    activeConn = null;
+                }
+
+                if (retryCount < maxRetries) {
+                    retryCount++;
+                    this.emitEvent("connectionStatus", `${reason} Retrying (${retryCount}/${maxRetries})...`);
+                    this._joinRetryTimer = setTimeout(() => {
+                        if (!isStale()) connectToHost();
+                    }, delayMs);
+                } else {
+                    failed = true;
+                    this.emitEvent(
+                        "joinError",
+                        `Room "${code}" is not available right now. Check the code and ask the host to keep their room open.`
+                    );
+                }
+            };
 
             const connectToHost = () => {
-                console.log(`[WebRTC Guest] Attempting connection to Host Peer (${hostPeerId}). Attempt ${retryCount + 1}/${maxRetries}`);
-                const conn = this.peer.connect(hostPeerId, { reliable: true });
+                if (isStale() || !this.peer || this.peer.destroyed) return;
 
-                let connected = false;
+                if (activeConn) {
+                    try { activeConn.close(); } catch (e) {}
+                    activeConn = null;
+                }
+
+                const attemptNum = retryCount + 1;
+                console.log(`[WebRTC Guest] Attempting connection to Host Peer (${hostPeerId}). Attempt ${attemptNum}/${maxRetries + 1}`);
+                this.emitEvent("connectionStatus", `Reaching room ${code} (attempt ${attemptNum}/${maxRetries + 1})...`);
+
+                const conn = this.peer.connect(hostPeerId, { reliable: true });
+                activeConn = conn;
+                let connOpened = false;
 
                 conn.on("open", () => {
-                    connected = true;
+                    if (isStale() || conn !== activeConn) {
+                        try { conn.close(); } catch (e) {}
+                        return;
+                    }
+                    connOpened = true;
+                    cleanupTimers();
                     this.connToHost = conn;
-                    console.log("[WebRTC Guest] Connected to host successfully!");
+                    console.log("[WebRTC Guest] Connected to host! Sending join request...");
+                    this.emitEvent("connectionStatus", "Connected! Joining room...");
                     conn.send({
                         type: "guestJoin",
                         playerName: payload.playerName,
@@ -365,44 +586,59 @@ class NetworkAdapter {
                 });
 
                 conn.on("data", (data) => {
+                    if (conn !== activeConn) return;
                     this.handleGuestReceivedData(data);
                 });
 
                 conn.on("close", () => {
                     console.log("[WebRTC Guest] Connection to host closed");
+                    if (conn !== activeConn) return;
+                    if (this._guestJoined) {
+                        this.emitEvent("roomDisbanded", "The host closed the room or disconnected.");
+                    }
                 });
 
                 conn.on("error", (err) => {
                     console.error("[WebRTC Guest Conn Error]", err);
+                    if (isStale() || conn !== activeConn || connOpened) return;
+                    scheduleRetry("Connection hiccup.", 1200);
                 });
 
-                // If not connected after 2.5s, retry
-                setTimeout(() => {
-                    if (!connected && retryCount < maxRetries) {
-                        retryCount++;
-                        connectToHost();
-                    } else if (!connected) {
-                        this.emitEvent("joinError", `Could not find room "${code}". Make sure your friend has the room open!`);
-                    }
-                }, 2500);
+                // Wait up to 6.5s for WebRTC ICE + DataChannel negotiation
+                this._joinAttemptTimer = setTimeout(() => {
+                    if (isStale() || conn !== activeConn || connOpened) return;
+                    scheduleRetry("Host taking longer to respond.", 800);
+                }, 6500);
             };
 
             this.peer.on("open", () => {
-                connectToHost();
+                if (!isStale()) connectToHost();
+            });
+
+            this.peer.on("disconnected", () => {
+                if (!this._guestJoined && !failed && this.peer && !this.peer.destroyed) {
+                    try { this.peer.reconnect(); } catch (e) {}
+                }
             });
 
             this.peer.on("error", (err) => {
                 console.error("[WebRTC Guest Peer Error]", err);
-                if (err.type === "peer-unavailable" && retryCount < maxRetries) {
-                    retryCount++;
-                    setTimeout(connectToHost, 1500);
+                if (isStale()) return;
+
+                if (err.type === "peer-unavailable") {
+                    scheduleRetry(`Room "${code}" not found yet.`, 1600);
+                } else if (err.type === "network" || err.type === "server-error" || err.type === "socket-error" || err.type === "webrtc") {
+                    scheduleRetry("Network glitch.", 1800);
                 } else {
-                    this.emitEvent("joinError", `Could not locate room "${code}". Make sure your friend has the room open!`);
+                    failed = true;
+                    cleanupTimers();
+                    this.emitEvent("joinError", `Could not locate room "${code}". Make sure the host has the room open.`);
                 }
             });
 
         } catch (e) {
             console.error("[WebRTC Join Init Error]", e);
+            this.emitEvent("joinError", `Failed to connect to room "${code}".`);
         }
     }
 
@@ -411,7 +647,9 @@ class NetworkAdapter {
 
         switch (data.type) {
             case "roomJoined":
+                if (this._onGuestJoinedSuccess) this._onGuestJoinedSuccess();
                 this.emitEvent("roomJoined", data);
+                if (data.state) this.emitEvent("roomUpdated", data.state);
                 break;
             case "roomUpdated":
                 this.emitEvent("roomUpdated", data.state);
@@ -438,6 +676,7 @@ class NetworkAdapter {
                 this.emitEvent("chatMessage", data);
                 break;
             case "joinError":
+                if (this._onGuestJoinError) this._onGuestJoinError();
                 this.emitEvent("joinError", data.error);
                 break;
         }
@@ -489,10 +728,18 @@ class NetworkAdapter {
             category: this.roomState.category,
             mode: this.roomState.mode,
             timerSeconds: this.roomState.timerSeconds,
+            hasPassword: Boolean(this.roomState.password),
             gameState: this.roomState.gameState,
             roundNumber: this.roomState.roundNumber || 0,
             hostId: "host",
-            players: this.roomState.players,
+            players: this.roomState.players.map(p => ({
+                id: p.id,
+                name: p.name,
+                avatar: p.avatar,
+                score: p.score,
+                roundsWon: p.roundsWon,
+                isHost: p.isHost
+            })),
             game: maskedGame,
             chatMessages: this.roomState.chatMessages
         };
@@ -503,21 +750,18 @@ class NetworkAdapter {
         if (payload.category) this.roomState.category = payload.category;
         if (payload.mode) this.roomState.mode = payload.mode;
         if (payload.timerSeconds !== undefined) this.roomState.timerSeconds = parseInt(payload.timerSeconds, 10);
+        if (payload.password !== undefined) this.roomState.password = (payload.password || "").trim();
         this.broadcastRoomState();
     }
 
     webrtcStartGame(payload) {
-        if (this.isHost) {
-            if (!this.roomState) return;
-            this.initRound(payload.customPuzzle);
-            const state = this.getSanitizedState();
-            this.emitEvent("gameStarted", state);
-            this.connections.forEach(conn => {
-                if (conn.open) conn.send({ type: "gameStarted", state });
-            });
-        } else if (this.connToHost && this.connToHost.open) {
-            this.connToHost.send({ type: "startGame", ...payload });
-        }
+        if (!this.isHost || !this.roomState) return;
+        this.initRound(payload ? payload.customPuzzle : null);
+        const state = this.getSanitizedState();
+        this.emitEvent("gameStarted", state);
+        this.connections.forEach(conn => {
+            if (conn.open) conn.send({ type: "gameStarted", state });
+        });
     }
 
     initRound(customPuzzle) {
@@ -592,6 +836,9 @@ class NetworkAdapter {
 
         if (this.roomState.players.length > 1 && game.turnPlayerId !== playerId) {
             if (playerId === "host") this.emitEvent("turnNotice", "Not your turn!");
+            else if (this.guestConn && this.guestConn.open) {
+                this.guestConn.send({ type: "turnNotice", msg: "It's not your turn yet!" });
+            }
             return;
         }
 
@@ -703,10 +950,11 @@ class NetworkAdapter {
                 id: Date.now(),
                 sender: payload.playerName || "Host",
                 avatar: payload.avatar || "👾",
-                text: payload.text,
-                time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                text: (payload.text || "").substring(0, 100),
+                time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
             };
             this.roomState.chatMessages.push(chatMsg);
+            if (this.roomState.chatMessages.length > 30) this.roomState.chatMessages.shift();
             this.broadcast("chatMessage", chatMsg);
         } else if (this.connToHost && this.connToHost.open) {
             this.connToHost.send({

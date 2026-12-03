@@ -126,6 +126,7 @@ function getSanitizedRoomState(room) {
         category: room.category,
         mode: room.mode || "standard",
         timerSeconds: room.timerSeconds || 0,
+        hasPassword: Boolean(room.password),
         gameState: room.gameState, // 'lobby' | 'playing' | 'roundOver'
         roundNumber: room.roundNumber || 0,
         hostId: room.hostId,
@@ -398,8 +399,9 @@ io.on("connection", (socket) => {
             time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         });
 
-        socket.emit("roomJoined", { roomCode: code });
-        io.to(code).emit("roomUpdated", getSanitizedRoomState(room));
+        const state = getSanitizedRoomState(room);
+        socket.emit("roomJoined", { roomCode: code, state });
+        io.to(code).emit("roomUpdated", state);
         io.to(code).emit("playerJoinedAnnouncement", `${safeName} joined the room!`);
     });
 
@@ -417,10 +419,10 @@ io.on("connection", (socket) => {
         io.to(roomCode).emit("roomUpdated", getSanitizedRoomState(room));
     });
 
-    // START GAME
+    // START GAME (Host only)
     socket.on("startGame", ({ roomCode, customWord, customHint, customPuzzle }) => {
         const room = rooms[roomCode];
-        if (!room) return;
+        if (!room || room.hostId !== socket.id) return;
 
         touchRoom(roomCode);
 
@@ -559,10 +561,11 @@ io.on("connection", (socket) => {
         io.to(roomCode).emit("roomUpdated", getSanitizedRoomState(room));
     });
 
-    // PLAY AGAIN / NEXT ROUND
+    // PLAY AGAIN / NEXT ROUND (Host only in standard mode)
     socket.on("nextRound", ({ roomCode, customWord, customHint, customPuzzle }) => {
         const room = rooms[roomCode];
         if (!room) return;
+        if (room.mode !== "custom" && room.hostId !== socket.id) return;
 
         touchRoom(roomCode);
 
