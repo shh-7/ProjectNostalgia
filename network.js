@@ -2,29 +2,14 @@
 // PROJECT NOSTALGIA - UNIFIED NETWORK ADAPTER
 // Supports:
 // 1. Socket.IO (when hosted with Node backend)
-// 2. PeerJS / WebRTC (100% serverless on GitHub Pages)
+// 2. PeerJS / WebRTC P2P + HTTPS/SSE Relay fallback (serverless on GitHub Pages)
 // ===================================================
 
 const NOSTALGIA_ICE_SERVERS = [
     { urls: "stun:stun.l.google.com:19302" },
     { urls: "stun:stun1.l.google.com:19302" },
-    { urls: "stun:stun2.l.google.com:19302" },
-    { urls: "stun:global.stun.twilio.com:3478" },
-    {
-        urls: "turn:openrelay.metered.ca:80",
-        username: "openrelayproject",
-        credential: "openrelayproject"
-    },
-    {
-        urls: "turn:openrelay.metered.ca:443",
-        username: "openrelayproject",
-        credential: "openrelayproject"
-    },
-    {
-        urls: "turn:openrelay.metered.ca:443?transport=tcp",
-        username: "openrelayproject",
-        credential: "openrelayproject"
-    }
+    { urls: "stun:stun.cloudflare.com:3478" },
+    { urls: "stun:global.stun.twilio.com:3478" }
 ];
 
 class NetworkAdapter {
@@ -33,9 +18,9 @@ class NetworkAdapter {
         this.mode = "detecting"; // 'detecting' | 'socket' | 'webrtc'
         this.socket = null;
         this.peer = null;
-        this.connections = []; // For Host in WebRTC mode
+        this.connections = []; // For Host (PeerJS connections + virtual relay conns)
         this.guestConn = null; // Active joined guest connection on Host
-        this.connToHost = null; // For Guest in WebRTC mode
+        this.connToHost = null; // For Guest in WebRTC PeerJS mode
         this.isHost = false;
         this.roomState = null;
         this.roomCode = null;
@@ -48,6 +33,13 @@ class NetworkAdapter {
         this._guestJoined = false;
         this._onGuestJoinedSuccess = null;
         this._onGuestJoinError = null;
+
+        // HTTPS/SSE Relay state (guarantees connectivity behind symmetric NAT / 4G-5G CGNAT)
+        this.relayEventSource = null;
+        this.relayClientId = "c-" + Math.random().toString(36).slice(2, 10);
+        this.seenRelayIds = new Set();
+        this.useRelayGuest = false;
+        this.hostSessionStart = 0;
 
         this.init();
     }
@@ -76,7 +68,7 @@ class NetworkAdapter {
 
         if (isStaticHost || typeof io === "undefined") {
             this.mode = "webrtc";
-            console.log("[Network] Static hosting detected. Operating in WebRTC Serverless P2P mode.");
+            console.log("[Network] Static hosting detected. Operating in WebRTC + HTTPS Relay serverless mode.");
             return;
         }
 
@@ -104,7 +96,6 @@ class NetworkAdapter {
                     console.log("[Network] Connected to Node Socket.IO backend:", this.socket.id);
                     this.flushPendingQueue();
                 } else if (this.mode === "webrtc") {
-                    // Already fell back to WebRTC; close unused socket
                     try { this.socket.disconnect(); } catch (e) {}
                 }
             });
@@ -159,7 +150,6 @@ class NetworkAdapter {
         } else if (this.mode === "webrtc") {
             this.handleWebRTCAction(event, payload);
         } else {
-            // Still detecting Socket.IO vs static host: queue briefly until resolved
             this.pendingQueue.push({ event, payload });
         }
     }
@@ -168,6 +158,17 @@ class NetworkAdapter {
         this._joinSessionId++;
         if (this._joinRetryTimer) clearTimeout(this._joinRetryTimer);
         if (this._joinAttemptTimer) clearTimeout(this._joinAttemptTimer);
+
+        if (this.useRelayGuest && this.roomCode) {
+            this.postRelay(this.roomCode, "guest", { type: "guestLeave" }, null, true);
+        }
+        this.useRelayGuest = false;
+
+        if (this.relayEventSource) {
+            try { this.relayEventSource.close(); } catch (e) {}
+            this.relayEventSource = null;
+        }
+
         if (this.connToHost) {
             try { this.connToHost.close(); } catch (e) {}
             this.connToHost = null;
@@ -187,6 +188,110 @@ class NetworkAdapter {
             try { this.socket.disconnect(); } catch (e) {}
         }
         this.roomState = null;
+    }
+
+    // ===============================================
+    // HTTPS/SSE RELAY HELPERS (Fallback for strict NAT)
+    // ===============================================
+
+    getRelayUrl(code) {
+        return "https://ntfy.sh/prjnostalgia-rm-" + String(code || "").trim().toLowerCase();
+    }
+
+    postRelay(code, fromRole, payload, targetClientId = null, keepalive = false) {
+        if (!code || typeof fetch === "undefined") return Promise.resolve();
+        const envelope = {
+            from: fromRole,
+            clientId: this.relayClientId,
+            targetClientId: targetClientId,
+            msgId: this.relayClientId + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+            ts: Date.now(),
+            payload: payload
+        };
+        return fetch(this.getRelayUrl(code), {
+            method: "POST",
+            body: JSON.stringify(envelope),
+            keepalive: keepalive
+        }).catch(err => {
+            console.warn("[Relay POST warning]", err && err.message ? err.message : err);
+        });
+    }
+
+    parseRelayEnvelope(eventData) {
+        try {
+            const outer = JSON.parse(eventData);
+            if (!outer || outer.event !== "message" || !outer.message) return null;
+            const env = JSON.parse(outer.message);
+            if (!env || !env.msgId || this.seenRelayIds.has(env.msgId)) return null;
+            this.seenRelayIds.add(env.msgId);
+            if (this.seenRelayIds.size > 400) {
+                const first = this.seenRelayIds.values().next().value;
+                this.seenRelayIds.delete(first);
+            }
+            return env;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    startHostRelay(code) {
+        if (typeof EventSource === "undefined") return;
+        if (this.relayEventSource) {
+            try { this.relayEventSource.close(); } catch (e) {}
+        }
+        const startTs = this.hostSessionStart || Date.now();
+        const es = new EventSource(this.getRelayUrl(code) + "/sse?since=all");
+        this.relayEventSource = es;
+
+        es.onmessage = (ev) => {
+            const env = this.parseRelayEnvelope(ev.data);
+            if (!env || env.from !== "guest" || env.ts < startTs - 3000) return;
+
+            let vConn = this.connections.find(c => c.isRelay && c.peer === env.clientId);
+            if (!vConn) {
+                vConn = {
+                    peer: env.clientId,
+                    open: true,
+                    isRelay: true,
+                    _isJoinedGuest: false,
+                    send: (data) => this.postRelay(code, "host", data, env.clientId),
+                    close: () => { vConn.open = false; }
+                };
+                this.connections.push(vConn);
+            }
+
+            if (env.payload && env.payload.type === "guestLeave") {
+                vConn.open = false;
+                this.connections = this.connections.filter(c => c !== vConn);
+                if (vConn._isJoinedGuest && vConn === this.guestConn && this.roomState && this.roomState.players.length > 1) {
+                    this.guestConn = null;
+                    const leaving = this.roomState.players[1];
+                    this.roomState.players.splice(1, 1);
+                    if (this.roomState.gameState === "playing" && this.roomState.game && this.roomState.game.turnPlayerId === "guest") {
+                        this.roomState.game.currentTurnIndex = 0;
+                        this.roomState.game.turnPlayerId = this.roomState.players[0].id;
+                        this.roomState.game.turnPlayerName = this.roomState.players[0].name;
+                    }
+                    this.broadcast("playerLeftAnnouncement", `${leaving.name} left the room.`);
+                    this.broadcastRoomState();
+                }
+                return;
+            }
+
+            this.handleHostReceivedData(env.payload, vConn);
+        };
+
+        es.onerror = () => {
+            // EventSource reconnects automatically unless closed
+        };
+    }
+
+    sendGuestPacket(obj) {
+        if (this.connToHost && this.connToHost.open) {
+            this.connToHost.send(obj);
+        } else if (this.useRelayGuest && this.roomCode) {
+            this.postRelay(this.roomCode, "guest", obj);
+        }
     }
 
     // ===============================================
@@ -233,6 +338,36 @@ class NetworkAdapter {
         return c;
     }
 
+    initHostRoomState(code, payload) {
+        if (this.roomState && this.roomState.roomCode === code) return;
+        this.hostSessionStart = Date.now();
+        this.roomState = {
+            roomCode: code,
+            category: payload.category || "random",
+            mode: payload.mode || "standard",
+            timerSeconds: parseInt(payload.timerSeconds, 10) || 0,
+            password: (payload.password || "").trim(),
+            gameState: "lobby",
+            roundNumber: 0,
+            hostId: "host",
+            players: [
+                {
+                    id: "host",
+                    name: (payload.playerName || "Player 1").substring(0, 20),
+                    avatar: payload.avatar || "👾",
+                    score: 0,
+                    roundsWon: 0,
+                    isHost: true
+                }
+            ],
+            game: null,
+            chatMessages: []
+        };
+        this.startHostRelay(code);
+        this.emitEvent("roomCreated", { roomCode: code, playerName: payload.playerName });
+        this.emitEvent("roomUpdated", this.getSanitizedState());
+    }
+
     webrtcCreateRoom(payload) {
         this.isHost = true;
         const code = (payload.roomCode || this.generateCode()).trim().toUpperCase();
@@ -244,7 +379,8 @@ class NetworkAdapter {
 
     initHostPeer(peerId, payload, code) {
         if (typeof Peer === "undefined") {
-            this.emitEvent("roomError", "PeerJS library is still loading. Please refresh and try again.");
+            // Even without PeerJS, HTTPS Relay works seamlessly
+            this.initHostRoomState(code, payload);
             return;
         }
 
@@ -264,34 +400,18 @@ class NetworkAdapter {
                 }
             });
 
+            // If PeerJS signaling takes >3.5s, open the room anyway via HTTPS Relay
+            const relayBootTimer = setTimeout(() => {
+                if (!this.roomState) {
+                    console.warn("[WebRTC Host] PeerJS slow to open; opening room via HTTPS Relay.");
+                    this.initHostRoomState(code, payload);
+                }
+            }, 3500);
+
             this.peer.on("open", (id) => {
+                clearTimeout(relayBootTimer);
                 console.log("[WebRTC Host] Room opened with Peer ID:", id);
-
-                this.roomState = {
-                    roomCode: code,
-                    category: payload.category || "random",
-                    mode: payload.mode || "standard",
-                    timerSeconds: parseInt(payload.timerSeconds, 10) || 0,
-                    password: (payload.password || "").trim(),
-                    gameState: "lobby",
-                    roundNumber: 0,
-                    hostId: "host",
-                    players: [
-                        {
-                            id: "host",
-                            name: (payload.playerName || "Player 1").substring(0, 20),
-                            avatar: payload.avatar || "👾",
-                            score: 0,
-                            roundsWon: 0,
-                            isHost: true
-                        }
-                    ],
-                    game: null,
-                    chatMessages: []
-                };
-
-                this.emitEvent("roomCreated", { roomCode: code, playerName: payload.playerName });
-                this.emitEvent("roomUpdated", this.getSanitizedState());
+                this.initHostRoomState(code, payload);
             });
 
             this.peer.on("connection", (conn) => {
@@ -306,22 +426,25 @@ class NetworkAdapter {
             });
 
             this.peer.on("error", (err) => {
+                clearTimeout(relayBootTimer);
                 console.error("[WebRTC Host Error]", err);
                 if (err.type === "unavailable-id") {
-                    // ID taken, generate new code and update URL
                     const newCode = this.generateCode();
                     this.roomCode = newCode;
+                    this.roomState = null;
                     if (window.history && window.history.replaceState) {
                         window.history.replaceState({}, "", `?code=${newCode}&host=true`);
                     }
                     this.webrtcCreateRoom({ ...payload, roomCode: newCode });
-                } else if (!this.roomState && (err.type === "network" || err.type === "server-error" || err.type === "socket-error")) {
-                    this.emitEvent("roomError", "Could not connect to multiplayer signaling server. Please check your internet connection.");
+                } else if (!this.roomState) {
+                    console.warn("[WebRTC Host] Falling back to HTTPS Relay due to PeerJS error:", err.type);
+                    this.initHostRoomState(code, payload);
                 }
             });
 
         } catch (e) {
             console.error("[WebRTC Init Error]", e);
+            this.initHostRoomState(code, payload);
         }
     }
 
@@ -341,7 +464,6 @@ class NetworkAdapter {
             console.log("[WebRTC Host] Connection closed:", conn.peer);
             this.connections = this.connections.filter(c => c !== conn);
 
-            // Only remove guest player if THIS connection was the active joined guest
             if (conn._isJoinedGuest && conn === this.guestConn && this.roomState && this.roomState.players.length > 1) {
                 this.guestConn = null;
                 const leaving = this.roomState.players[1];
@@ -368,7 +490,6 @@ class NetworkAdapter {
 
         switch (msg.type) {
             case "guestJoin": {
-                // Check if guest is reconnecting on a fresh retry connection
                 const existingGuest = this.roomState.players.find(p => p.id === "guest");
                 const isSamePeerReconnect = existingGuest && (
                     existingGuest._peerId === conn.peer ||
@@ -381,7 +502,6 @@ class NetworkAdapter {
                     return;
                 }
 
-                // Password check in WebRTC mode
                 if (this.roomState.password && this.roomState.password !== (msg.password || "").trim()) {
                     conn.send({ type: "joinError", error: "🔒 Incorrect room password. Please check with the host." });
                     return;
@@ -434,11 +554,9 @@ class NetworkAdapter {
                 break;
 
             case "startGame":
-                // Host-only control: ignore guest attempts to start in standard lobby
                 break;
 
             case "nextRound":
-                // Only allowed from guest in custom mode when guest crafts next round
                 if (this.roomState.mode === "custom") {
                     this.webrtcNextRound(msg);
                 }
@@ -470,22 +588,23 @@ class NetworkAdapter {
         this.roomCode = code;
         const hostPeerId = this.getPeerPrefix(code);
 
-        if (typeof Peer === "undefined") {
-            this.emitEvent("joinError", "Multiplayer library is still loading. Please try again.");
-            return;
-        }
-
         // Invalidate any prior join attempt
         this._joinSessionId++;
         const sessionId = this._joinSessionId;
         if (this._joinRetryTimer) clearTimeout(this._joinRetryTimer);
         if (this._joinAttemptTimer) clearTimeout(this._joinAttemptTimer);
+        if (this.relayEventSource) {
+            try { this.relayEventSource.close(); } catch (e) {}
+            this.relayEventSource = null;
+        }
 
         this._guestJoined = false;
+        this.useRelayGuest = false;
         let failed = false;
         let retryCount = 0;
-        const maxRetries = 4;
+        const maxRetries = 2;
         let activeConn = null;
+        let relayStarted = false;
 
         const isStale = () => sessionId !== this._joinSessionId || this._guestJoined || failed;
 
@@ -510,6 +629,65 @@ class NetworkAdapter {
             cleanupTimers();
         };
 
+        const startGuestRelay = () => {
+            if (isStale() || relayStarted) return;
+            relayStarted = true;
+            this.useRelayGuest = true;
+            console.log("[Relay Guest] Switching to HTTPS/SSE Relay for room", code);
+            this.emitEvent("connectionStatus", `Connecting via relay to Room ${code}...`);
+
+            const joinStartedAt = Date.now();
+            if (typeof EventSource === "undefined") {
+                failed = true;
+                this.emitEvent("joinError", `Room "${code}" could not be reached from this browser.`);
+                return;
+            }
+
+            const es = new EventSource(this.getRelayUrl(code) + "/sse?since=all");
+            this.relayEventSource = es;
+
+            const sendRelayJoin = () => {
+                if (isStale()) return;
+                this.postRelay(code, "guest", {
+                    type: "guestJoin",
+                    playerName: payload.playerName,
+                    avatar: payload.avatar,
+                    password: payload.password || ""
+                });
+            };
+
+            es.onmessage = (ev) => {
+                if (isStale() && !this._guestJoined) return;
+                const env = this.parseRelayEnvelope(ev.data);
+                if (!env || env.from !== "host" || env.ts < joinStartedAt - 4000) return;
+                if (env.targetClientId && env.targetClientId !== this.relayClientId) return;
+                this.handleGuestReceivedData(env.payload);
+            };
+
+            // Wait briefly for SSE stream to establish, then post join request
+            setTimeout(() => sendRelayJoin(), 350);
+            const relayRetry = setTimeout(() => {
+                if (!isStale()) sendRelayJoin();
+            }, 3000);
+
+            this._joinAttemptTimer = setTimeout(() => {
+                clearTimeout(relayRetry);
+                if (isStale()) return;
+                failed = true;
+                try { es.close(); } catch (e) {}
+                this.useRelayGuest = false;
+                this.emitEvent(
+                    "joinError",
+                    `Room "${code}" is not available right now. Check the code and ask the host to keep their room open.`
+                );
+            }, 8500);
+        };
+
+        if (typeof Peer === "undefined") {
+            startGuestRelay();
+            return;
+        }
+
         try {
             if (this.peer) {
                 try { this.peer.destroy(); } catch (e) {}
@@ -528,7 +706,7 @@ class NetworkAdapter {
                 }
             });
 
-            const scheduleRetry = (reason, delayMs = 1500) => {
+            const scheduleNextStep = (reason, delayMs = 1000) => {
                 if (isStale()) return;
                 cleanupTimers();
                 if (activeConn) {
@@ -538,16 +716,14 @@ class NetworkAdapter {
 
                 if (retryCount < maxRetries) {
                     retryCount++;
-                    this.emitEvent("connectionStatus", `${reason} Retrying (${retryCount}/${maxRetries})...`);
+                    // On second attempt or slow P2P, engage HTTPS Relay immediately!
+                    startGuestRelay();
+                    this.emitEvent("connectionStatus", `${reason} Trying direct & relay (${retryCount}/${maxRetries})...`);
                     this._joinRetryTimer = setTimeout(() => {
                         if (!isStale()) connectToHost();
                     }, delayMs);
                 } else {
-                    failed = true;
-                    this.emitEvent(
-                        "joinError",
-                        `Room "${code}" is not available right now. Check the code and ask the host to keep their room open.`
-                    );
+                    startGuestRelay();
                 }
             };
 
@@ -560,8 +736,8 @@ class NetworkAdapter {
                 }
 
                 const attemptNum = retryCount + 1;
-                console.log(`[WebRTC Guest] Attempting connection to Host Peer (${hostPeerId}). Attempt ${attemptNum}/${maxRetries + 1}`);
-                this.emitEvent("connectionStatus", `Reaching room ${code} (attempt ${attemptNum}/${maxRetries + 1})...`);
+                console.log(`[WebRTC Guest] Attempting P2P connection to Host Peer (${hostPeerId}). Attempt ${attemptNum}/${maxRetries + 1}`);
+                this.emitEvent("connectionStatus", `Reaching room ${code} (attempt ${attemptNum})...`);
 
                 const conn = this.peer.connect(hostPeerId, { reliable: true });
                 activeConn = conn;
@@ -573,9 +749,14 @@ class NetworkAdapter {
                         return;
                     }
                     connOpened = true;
+                    this.useRelayGuest = false;
+                    if (this.relayEventSource) {
+                        try { this.relayEventSource.close(); } catch (e) {}
+                        this.relayEventSource = null;
+                    }
                     cleanupTimers();
                     this.connToHost = conn;
-                    console.log("[WebRTC Guest] Connected to host! Sending join request...");
+                    console.log("[WebRTC Guest] Connected to host via P2P! Sending join request...");
                     this.emitEvent("connectionStatus", "Connected! Joining room...");
                     conn.send({
                         type: "guestJoin",
@@ -593,7 +774,7 @@ class NetworkAdapter {
                 conn.on("close", () => {
                     console.log("[WebRTC Guest] Connection to host closed");
                     if (conn !== activeConn) return;
-                    if (this._guestJoined) {
+                    if (this._guestJoined && !this.useRelayGuest) {
                         this.emitEvent("roomDisbanded", "The host closed the room or disconnected.");
                     }
                 });
@@ -601,17 +782,24 @@ class NetworkAdapter {
                 conn.on("error", (err) => {
                     console.error("[WebRTC Guest Conn Error]", err);
                     if (isStale() || conn !== activeConn || connOpened) return;
-                    scheduleRetry("Connection hiccup.", 1200);
+                    scheduleNextStep("Connection hiccup.", 800);
                 });
 
-                // Wait up to 6.5s for WebRTC ICE + DataChannel negotiation
+                // After 3.2s if P2P ICE hasn't completed, automatically kick in HTTPS Relay!
                 this._joinAttemptTimer = setTimeout(() => {
                     if (isStale() || conn !== activeConn || connOpened) return;
-                    scheduleRetry("Host taking longer to respond.", 800);
-                }, 6500);
+                    startGuestRelay();
+                }, 3200);
             };
 
+            const peerOpenTimeout = setTimeout(() => {
+                if (!isStale() && (!this.peer || !this.peer.open)) {
+                    startGuestRelay();
+                }
+            }, 3500);
+
             this.peer.on("open", () => {
+                clearTimeout(peerOpenTimeout);
                 if (!isStale()) connectToHost();
             });
 
@@ -622,23 +810,20 @@ class NetworkAdapter {
             });
 
             this.peer.on("error", (err) => {
+                clearTimeout(peerOpenTimeout);
                 console.error("[WebRTC Guest Peer Error]", err);
                 if (isStale()) return;
 
-                if (err.type === "peer-unavailable") {
-                    scheduleRetry(`Room "${code}" not found yet.`, 1600);
-                } else if (err.type === "network" || err.type === "server-error" || err.type === "socket-error" || err.type === "webrtc") {
-                    scheduleRetry("Network glitch.", 1800);
+                if (err.type === "peer-unavailable" || err.type === "network" || err.type === "server-error" || err.type === "socket-error" || err.type === "webrtc") {
+                    startGuestRelay();
                 } else {
-                    failed = true;
-                    cleanupTimers();
-                    this.emitEvent("joinError", `Could not locate room "${code}". Make sure the host has the room open.`);
+                    startGuestRelay();
                 }
             });
 
         } catch (e) {
             console.error("[WebRTC Join Init Error]", e);
-            this.emitEvent("joinError", `Failed to connect to room "${code}".`);
+            startGuestRelay();
         }
     }
 
@@ -824,8 +1009,8 @@ class NetworkAdapter {
     webrtcGuessLetter(payload) {
         if (this.isHost) {
             this.processGuess(payload.letter, "host");
-        } else if (this.connToHost && this.connToHost.open) {
-            this.connToHost.send({ type: "guessLetter", letter: payload.letter });
+        } else {
+            this.sendGuestPacket({ type: "guessLetter", letter: payload.letter });
         }
     }
 
@@ -931,16 +1116,16 @@ class NetworkAdapter {
             this.connections.forEach(conn => {
                 if (conn.open) conn.send({ type: "gameStarted", state });
             });
-        } else if (this.connToHost && this.connToHost.open) {
-            this.connToHost.send({ type: "nextRound", ...payload });
+        } else {
+            this.sendGuestPacket({ type: "nextRound", ...payload });
         }
     }
 
     webrtcSendReaction(payload) {
         if (this.isHost) {
             this.broadcast("reactionReceived", payload);
-        } else if (this.connToHost && this.connToHost.open) {
-            this.connToHost.send({ type: "sendReaction", ...payload });
+        } else {
+            this.sendGuestPacket({ type: "sendReaction", ...payload });
         }
     }
 
@@ -956,8 +1141,8 @@ class NetworkAdapter {
             this.roomState.chatMessages.push(chatMsg);
             if (this.roomState.chatMessages.length > 30) this.roomState.chatMessages.shift();
             this.broadcast("chatMessage", chatMsg);
-        } else if (this.connToHost && this.connToHost.open) {
-            this.connToHost.send({
+        } else {
+            this.sendGuestPacket({
                 type: "sendChatMessage",
                 sender: payload.playerName || "Guest",
                 avatar: payload.avatar || "🎮",
